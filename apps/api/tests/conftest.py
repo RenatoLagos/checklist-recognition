@@ -146,11 +146,17 @@ async def _created_test_database(test_database_url: str) -> AsyncIterator[None]:
     # Run the real Alembic migration pipeline. env.py pulls the DSN from
     # Settings, so we swap the env var + clear the cache for the duration
     # of the migration and restore it after.
+    #
+    # Alembic is invoked via ``asyncio.to_thread`` because env.py wraps its
+    # async work in ``asyncio.run(...)``. Calling that directly from this
+    # async fixture would raise ``RuntimeError: asyncio.run() cannot be
+    # called from a running event loop``. Running it in a worker thread
+    # gives env.py its own fresh loop.
     os.environ["DATABASE_URL"] = test_database_url
     get_settings.cache_clear()
     try:
         cfg = AlembicConfig(str(_ALEMBIC_INI))
-        alembic_command.upgrade(cfg, "head")
+        await asyncio.to_thread(alembic_command.upgrade, cfg, "head")
     finally:
         # Leave DATABASE_URL pointed at the test DB for the duration of
         # the session so the app's own engine (imported in main.py) hits

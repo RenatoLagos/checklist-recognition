@@ -23,10 +23,10 @@ Key design notes (see ADR-004 in the design doc):
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import EmailStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _ASYNC_DRIVER_PREFIX = "postgresql+asyncpg://"
 
@@ -43,7 +43,12 @@ class Settings(BaseSettings):
 
     database_url: str
     daymark_user_email: EmailStr
-    api_cors_origins: list[str]
+    # NoDecode skips the default JSON parse for complex types so a plain
+    # comma-separated string env var (API_CORS_ORIGINS=http://a,http://b)
+    # reaches the mode="before" validator without exploding at the source
+    # layer. Without this, pydantic-settings tries json.loads first and
+    # raises SettingsError on any non-JSON input.
+    api_cors_origins: Annotated[list[str], NoDecode]
 
     @field_validator("database_url")
     @classmethod

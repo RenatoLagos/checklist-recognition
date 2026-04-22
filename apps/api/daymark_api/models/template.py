@@ -13,6 +13,7 @@ even after the template is deactivated.
 
 from __future__ import annotations
 
+import uuid
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Boolean, ForeignKey, Integer, String
@@ -22,8 +23,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from daymark_api.core.base import Base, TimestampMixin, UUIDPrimaryKey
 
 if TYPE_CHECKING:
-    import uuid
-
     from daymark_api.models.page_instance import PageInstance
     from daymark_api.models.template_item import TemplateItem
     from daymark_api.models.user import User

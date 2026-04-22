@@ -14,6 +14,7 @@ older Postgres versions).
 
 from __future__ import annotations
 
+import uuid
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, String
@@ -23,8 +24,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from daymark_api.core.base import Base, CreatedAtMixin, UUIDPrimaryKey
 
 if TYPE_CHECKING:
-    import uuid
-
     from daymark_api.models.template import Template
 
 

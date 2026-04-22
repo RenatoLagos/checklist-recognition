@@ -27,6 +27,7 @@ scans attach to it, item_results attach to it, and nothing else mutates.
 
 from __future__ import annotations
 
+import uuid
 from datetime import date as date_type
 from typing import TYPE_CHECKING, Any
 
@@ -37,8 +38,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from daymark_api.core.base import Base, CreatedAtMixin, UUIDPrimaryKey
 
 if TYPE_CHECKING:
-    import uuid
-
     from daymark_api.models.challenge import Challenge
     from daymark_api.models.item_result import ItemResult
     from daymark_api.models.scan import Scan

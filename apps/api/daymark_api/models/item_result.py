@@ -27,6 +27,7 @@ row, inferred from the corresponding ``template_item.type``.
 
 from __future__ import annotations
 
+import uuid
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -37,8 +38,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from daymark_api.core.base import Base, CreatedAtMixin, UUIDPrimaryKey
 
 if TYPE_CHECKING:
-    import uuid
-
     from daymark_api.models.page_instance import PageInstance
     from daymark_api.models.scan import Scan
     from daymark_api.models.template_item import TemplateItem

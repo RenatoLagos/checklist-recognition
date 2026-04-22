@@ -1,0 +1,13 @@
+[project]
+name = "daymark-analytics"
+version = "0.0.0"
+description = "Daymark analytics — streak, adherence, and habit-trend computations over tracked entries."
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["daymark_analytics"]

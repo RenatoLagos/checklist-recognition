@@ -28,6 +28,7 @@ Routes exposed in Milestone 1:
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -36,12 +37,15 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, status
 from pydantic import BaseModel, ConfigDict, EmailStr
 from sqlalchemy import select
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from daymark_api.core.config import get_settings
 from daymark_api.core.db import AsyncSessionLocal, engine, get_session
 from daymark_api.core.seed import ensure_default_user
 from daymark_api.models.user import User
+
+logger = logging.getLogger(__name__)
 
 API_V1_PREFIX = "/api/v1"
 
@@ -64,7 +68,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     settings = get_settings()
     async with AsyncSessionLocal() as session:
-        await ensure_default_user(session, settings.daymark_user_email)
+        try:
+            await ensure_default_user(session, settings.daymark_user_email)
+        except ProgrammingError as exc:
+            # First boot before `alembic upgrade head` has run: the `users`
+            # table does not exist yet. Do NOT crash the container — the
+            # operator needs it healthy to exec `make db-migrate`. Once
+            # migrations land and the api restarts, this seed will run
+            # cleanly on the second boot.
+            await session.rollback()
+            logger.warning(
+                "Seed skipped: schema not ready (%s). Run `make db-migrate`, "
+                "then restart the api container so the seed can complete.",
+                exc.orig if hasattr(exc, "orig") else exc,
+            )
 
     try:
         yield

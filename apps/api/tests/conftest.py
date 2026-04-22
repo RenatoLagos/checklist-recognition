@@ -1,35 +1,285 @@
-"""Shared pytest fixtures for the Daymark API test suite."""
+"""Shared pytest fixtures for the Daymark API test suite.
+
+Test isolation strategy (ADR-007 / ADR-008 in the change's design doc):
+
+* **Per-run disposable database.** A session-scoped autouse fixture creates
+  a fresh ``daymark_test_<nonce>`` database on the same Postgres instance
+  the dev stack uses, runs ``alembic upgrade head`` against it, and drops
+  it at the end of the run. The migration we actually ship is the one
+  under test — no parallel ``create_all()`` path can drift from it.
+* **Per-test SAVEPOINT rollback.** Each test receives a ``db_session``
+  wrapped in a nested transaction (SAVEPOINT). Whatever the test writes,
+  reads, or triggers is rolled back before the next test runs, so tests
+  never see each other's state and no row ever survives the suite.
+* **Real FastAPI lifespan.** The ``client`` fixture wraps the app with
+  ``asgi_lifespan.LifespanManager`` so the seed hook runs against the
+  disposable DB — without it, ``ASGITransport`` silently skips the
+  ``lifespan`` scope and seed-dependent tests would be green for the
+  wrong reason.
+
+Guardrail: the test-DB name MUST NOT equal ``daymark`` (the dev database).
+The session-scoped setup fails fast if that invariant is ever violated —
+no catastrophic wipe of the developer's working DB.
+"""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+import asyncio
+import os
+import secrets
+from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
+import asyncpg
 import pytest
+from alembic import command as alembic_command
+from alembic.config import Config as AlembicConfig
+from asgi_lifespan import LifespanManager
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.pool import NullPool
 
-from daymark_api.main import app
+from daymark_api.core.config import get_settings
+from daymark_api.core.db import get_session
+from daymark_api.main import app as _fastapi_app
+
+_DEV_DB_NAME = "daymark"
+_ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
+
+
+def _swap_db_name(async_dsn: str, new_db: str) -> str:
+    """Return ``async_dsn`` with the database name replaced by ``new_db``.
+
+    Used both to derive the disposable test DB URL (``daymark`` ->
+    ``daymark_test_<nonce>``) and the maintenance URL used to issue
+    ``CREATE DATABASE`` / ``DROP DATABASE`` (``daymark`` -> ``postgres``).
+    """
+
+    parts = urlsplit(async_dsn)
+    new_path = f"/{new_db}"
+    return urlunsplit(parts._replace(path=new_path))
+
+
+def _to_asyncpg_dsn(async_dsn: str) -> str:
+    """Strip the SQLAlchemy ``+asyncpg`` suffix so raw asyncpg accepts it."""
+
+    return async_dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
+
+
+@pytest.fixture(scope="session")
+def event_loop() -> Iterator[asyncio.AbstractEventLoop]:
+    """Single event loop for the whole test session.
+
+    pytest-asyncio's default ``function`` scope would spin a fresh loop per
+    test, which is incompatible with session-scoped async fixtures (the
+    engine bound to the test DB outlives any one test). A single session
+    loop keeps everything on the same asyncio runtime.
+    """
+
+    loop = asyncio.new_event_loop()
+    yield loop
+    loop.close()
+
+
+@pytest.fixture(scope="session")
+def test_database_url() -> str:
+    """Return the DSN of the disposable test database.
+
+    Derives from ``DATABASE_URL`` (the same env var the app reads) by
+    swapping in ``daymark_test_<nonce>``. The nonce keeps parallel test
+    runs from stepping on each other and guarantees no leftover database
+    from a previous failed run gets reused silently.
+    """
+
+    base = get_settings().database_url
+    nonce = secrets.token_hex(4)
+    test_db = f"daymark_test_{nonce}"
+    if test_db == _DEV_DB_NAME:
+        raise pytest.UsageError(
+            f"Refusing to run tests against the dev database {_DEV_DB_NAME!r}. "
+            "Check the disposable-DB nonce generation in conftest.py.",
+        )
+    return _swap_db_name(base, test_db)
+
+
+@pytest.fixture(scope="session", autouse=True)
+async def _created_test_database(test_database_url: str) -> AsyncIterator[None]:
+    """Create the disposable test DB, migrate it, drop it at session end.
+
+    Steps:
+
+    1. Connect to the maintenance ``postgres`` DB via raw asyncpg —
+       ``CREATE DATABASE`` cannot run inside a transaction, and
+       SQLAlchemy's async engine always wraps statements in one.
+    2. ``CREATE DATABASE daymark_test_<nonce>``.
+    3. Repoint ``DATABASE_URL`` in the process env to the test DB, clear
+       the cached :class:`Settings`, and run ``alembic upgrade head``
+       programmatically. env.py reads Settings, so the migration targets
+       the disposable DB without any CLI fiddling.
+    4. Yield — the test run happens here.
+    5. Restore the original ``DATABASE_URL`` and ``DROP DATABASE`` with
+       ``WITH (FORCE)`` so lingering idle connections don't block the drop.
+    """
+
+    original_dsn = os.environ["DATABASE_URL"]
+    maintenance_dsn = _to_asyncpg_dsn(_swap_db_name(original_dsn, "postgres"))
+    test_db_name = urlsplit(test_database_url).path.lstrip("/")
+    if test_db_name == _DEV_DB_NAME:
+        raise pytest.UsageError(
+            f"Test DB name resolved to {_DEV_DB_NAME!r} — aborting to protect "
+            "the dev database.",
+        )
+
+    conn = await asyncpg.connect(maintenance_dsn)
+    try:
+        await conn.execute(f'CREATE DATABASE "{test_db_name}"')
+    finally:
+        await conn.close()
+
+    # Run the real Alembic migration pipeline. env.py pulls the DSN from
+    # Settings, so we swap the env var + clear the cache for the duration
+    # of the migration and restore it after.
+    os.environ["DATABASE_URL"] = test_database_url
+    get_settings.cache_clear()
+    try:
+        cfg = AlembicConfig(str(_ALEMBIC_INI))
+        alembic_command.upgrade(cfg, "head")
+    finally:
+        # Leave DATABASE_URL pointed at the test DB for the duration of
+        # the session so the app's own engine (imported in main.py) hits
+        # the test DB too. We'll restore it in the teardown block.
+        pass
+
+    try:
+        yield
+    finally:
+        os.environ["DATABASE_URL"] = original_dsn
+        get_settings.cache_clear()
+
+        conn = await asyncpg.connect(maintenance_dsn)
+        try:
+            # FORCE is Postgres 13+; the stack runs 16 so it's safe.
+            await conn.execute(f'DROP DATABASE IF EXISTS "{test_db_name}" WITH (FORCE)')
+        finally:
+            await conn.close()
+
+
+@pytest.fixture(scope="session")
+async def async_engine(
+    _created_test_database: None,
+    test_database_url: str,
+) -> AsyncIterator[AsyncEngine]:
+    """Session-scoped async engine bound to the migrated test DB.
+
+    ``NullPool`` because the test suite opens and closes connections on
+    demand (per-test SAVEPOINT pattern) — a pooled engine would hold
+    idle connections open past the test lifetime and occasionally block
+    the DROP DATABASE at the end of the session.
+    """
+
+    engine = create_async_engine(test_database_url, poolclass=NullPool)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def async_session_factory(
+    async_engine: AsyncEngine,
+) -> async_sessionmaker[AsyncSession]:
+    """Factory producing :class:`AsyncSession` bound to the test engine."""
+
+    return async_sessionmaker(
+        bind=async_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
 
 
 @pytest.fixture
-async def client() -> AsyncIterator[AsyncClient]:
-    """Yield an ``httpx.AsyncClient`` wired to the FastAPI app via ASGI transport.
+async def db_session(async_engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
+    """Yield a per-test :class:`AsyncSession` wrapped in a SAVEPOINT.
 
-    Using ASGITransport avoids spinning up a real HTTP server — requests go
-    straight into the app in-process, which keeps tests fast and deterministic.
+    Implements SQLAlchemy's "Joining a Session into an External Transaction"
+    recipe for async: open a connection, begin a top-level transaction,
+    begin a nested SAVEPOINT, and bind the session to that connection.
+    An ``after_transaction_end`` listener re-opens a SAVEPOINT whenever
+    the inner one completes (e.g. the test code called ``session.commit()``
+    — which commits the savepoint, not the outer transaction). Without
+    this listener a second commit in the same test would bleed into the
+    outer transaction and the rollback on teardown would be a no-op.
 
-    Lifespan note (important since we added the startup seed in Phase 3):
-
-    ``httpx.ASGITransport`` dispatches only the ``http`` ASGI scope. It does
-    NOT invoke the ``lifespan`` scope, so the FastAPI startup hook defined
-    in :mod:`daymark_api.main` (which calls
-    :func:`daymark_api.core.seed.ensure_default_user` and therefore needs a
-    live Postgres) is skipped here. That's why unit tests like
-    :mod:`test_health` — which intentionally do **not** stand up a database
-    — keep working after lifespan was introduced. Integration tests that
-    want the real startup path wrap the app with ``LifespanManager`` from
-    ``asgi-lifespan`` (Phase 4) against a disposable migrated DB.
+    On teardown we roll back the outer transaction, which discards every
+    SAVEPOINT opened inside it — the test DB is pristine for the next
+    test regardless of what the test did (commit, rollback, implicit flush).
     """
 
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://testserver") as c:
-        yield c
+    async with async_engine.connect() as connection:
+        trans = await connection.begin()
+        await connection.begin_nested()
+
+        session = AsyncSession(bind=connection, expire_on_commit=False)
+
+        @event.listens_for(session.sync_session, "after_transaction_end")
+        def _restart_savepoint(sync_session: object, transaction: object) -> None:
+            # Re-open a SAVEPOINT whenever the inner one ends so that any
+            # subsequent session.commit() inside the test stays isolated.
+            if (
+                transaction.nested  # type: ignore[attr-defined]
+                and not transaction._parent.nested  # type: ignore[attr-defined]
+            ):
+                connection.sync_connection.begin_nested()  # type: ignore[union-attr]
+
+        try:
+            yield session
+        finally:
+            await session.close()
+            await trans.rollback()
+
+
+@pytest.fixture
+def app_with_db(db_session: AsyncSession) -> Iterator[object]:
+    """Yield the FastAPI app with ``get_session`` overridden to share the savepoint.
+
+    Every request routed through this app will see the **same** savepoint-
+    wrapped session the test is using, so reads in the app and asserts in
+    the test observe identical data without fighting over transaction
+    boundaries.
+    """
+
+    async def _override_get_session() -> AsyncIterator[AsyncSession]:
+        yield db_session
+
+    _fastapi_app.dependency_overrides[get_session] = _override_get_session
+    try:
+        yield _fastapi_app
+    finally:
+        _fastapi_app.dependency_overrides.pop(get_session, None)
+
+
+@pytest.fixture
+async def client(app_with_db: object) -> AsyncIterator[AsyncClient]:
+    """Yield an ``httpx.AsyncClient`` with lifespan actually fired.
+
+    ``ASGITransport`` alone would skip the ``lifespan`` scope — our seed
+    hook would never run and the ``GET /api/v1/me`` tests would fail for
+    the wrong reason. Wrapping the app in ``LifespanManager`` dispatches
+    startup/shutdown against the disposable test DB so the full boot path
+    is exercised end-to-end.
+    """
+
+    async with LifespanManager(app_with_db) as lifespan_app:  # type: ignore[arg-type]
+        transport = ASGITransport(app=lifespan_app.app)
+        async with AsyncClient(
+            transport=transport,
+            base_url="http://testserver",
+        ) as http_client:
+            yield http_client

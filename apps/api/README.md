@@ -68,3 +68,43 @@ the `api` container's Docker healthcheck polls.
 - **Versioned routes**: every new router is mounted under `/api/v1`. New
   versions (`/api/v2`) are additive — old versions are deprecated, not
   deleted, until clients migrate.
+
+### DB workflow
+
+Boot flow:
+
+```
+make up            # starts db + api + web, waits for healthchecks
+                   # the API's FastAPI lifespan seeds exactly one user row
+                   # (from DAYMARK_USER_EMAIL) on first boot — idempotent,
+                   # so later boots are no-ops.
+```
+
+Day-to-day:
+
+| Task                                  | Command                              |
+| ------------------------------------- | ------------------------------------ |
+| Start fresh (wipes the DB volume)     | `make db-reset`                      |
+| Run the test suite in the container   | `make test-api`                      |
+| Apply pending migrations              | `make db-migrate`                    |
+| Create a new migration                | `make db-revision MSG="add foo"`     |
+| Roll back one migration               | `make db-downgrade`                  |
+| Open a `psql` shell on the dev DB     | `make psql`                          |
+| Bash into the API container           | `make shell-api`                     |
+
+Tests run against a **disposable** database (`daymark_test_<nonce>`)
+created per run on the same Postgres instance — the dev DB is never
+touched. Each test is wrapped in a SAVEPOINT and rolled back on
+teardown, so the suite is isolated even though every test hits a real
+Postgres. See `tests/conftest.py` for the full setup.
+
+Creating a new migration:
+
+1. Edit the ORM models in `daymark_api/models/`.
+2. Register any new models in `daymark_api/models/__init__.py` (Alembic
+   autogenerate only sees what's imported there).
+3. `make db-revision MSG="short description"` drops a new file in
+   `alembic/versions/`. Review it — autogenerate catches most things,
+   but triggers, data migrations, and server-side defaults often need
+   hand-editing.
+4. `make db-migrate` to apply it, then `make test-api` to verify.

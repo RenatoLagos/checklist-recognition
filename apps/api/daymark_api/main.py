@@ -1,22 +1,102 @@
 """FastAPI application entrypoint for Daymark.
 
-All routes are mounted under the ``/api/v1`` prefix. Milestone 0 only exposes
-the health endpoint used by Docker Compose healthchecks and CI smoke tests.
+All routes are mounted under the ``/api/v1`` prefix.
+
+Boot lifecycle (ADR-006 in the change's design doc):
+
+* **Startup** — a FastAPI ``lifespan`` runs the single-user seed
+  (:func:`daymark_api.core.seed.ensure_default_user`) inside its own
+  :class:`AsyncSession`. The seed is idempotent, so every worker in a
+  multi-worker deploy can safely execute it; race losers fall into the
+  ``IntegrityError`` branch inside the seed module.
+
+* **Shutdown** — the shared :data:`~daymark_api.core.db.engine` is
+  disposed via :meth:`AsyncEngine.dispose`, which waits for in-flight
+  connections to return to the pool and then closes them cleanly. If we
+  skipped this, Postgres would log "connection reset by peer" on every
+  graceful shutdown and CI containers would occasionally hang on SIGTERM.
+
+Routes exposed in Milestone 1:
+
+* ``GET /api/v1/health`` — dependency-free liveness probe. Still
+  consumed by the Docker Compose healthcheck and CI smoke tests, so
+  its shape must not change.
+* ``GET /api/v1/me`` — returns the single seeded user. Proves the
+  settings + engine + session + seed + ORM stack is wired correctly
+  end-to-end (the first handler that actually touches the DB).
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, FastAPI
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, status
+from pydantic import BaseModel, ConfigDict, EmailStr
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from daymark_api.core.config import get_settings
+from daymark_api.core.db import AsyncSessionLocal, engine, get_session
+from daymark_api.core.seed import ensure_default_user
+from daymark_api.models.user import User
 
 API_V1_PREFIX = "/api/v1"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Seed the default user on startup; dispose the engine on shutdown.
+
+    The seed runs once per worker on cold boot (idempotent, race-safe —
+    see :mod:`daymark_api.core.seed`). We intentionally open a **fresh
+    one-shot session** here instead of reusing the request-scoped
+    :func:`get_session` generator: the lifespan has no "request"
+    semantics and running the seed through a dependency-style generator
+    would over-complicate startup for zero benefit.
+
+    The engine is disposed on shutdown so ``docker compose down`` and
+    uvicorn's graceful SIGTERM path both close Postgres connections
+    cleanly, avoiding noisy server-side log lines.
+    """
+
+    settings = get_settings()
+    async with AsyncSessionLocal() as session:
+        await ensure_default_user(session, settings.daymark_user_email)
+
+    try:
+        yield
+    finally:
+        await engine.dispose()
+
 
 app = FastAPI(
     title="Daymark API",
     version="0.1.0",
     description="HTTP API for the Daymark printable habit tracker.",
+    lifespan=lifespan,
 )
 
 v1_router = APIRouter(prefix=API_V1_PREFIX, tags=["v1"])
+
+
+class MeResponse(BaseModel):
+    """Wire shape of ``GET /api/v1/me``.
+
+    Explicit Pydantic model (instead of returning the ORM instance
+    directly) so the serialization contract is pinned: if somebody adds
+    a column to :class:`User` later, it does not silently leak onto the
+    wire — the response is whatever this schema says it is.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    email: EmailStr
+    display_name: str
+    created_at: datetime
 
 
 @v1_router.get("/health", summary="Liveness probe")
@@ -29,6 +109,40 @@ async def health() -> dict[str, str]:
     """
 
     return {"status": "ok"}
+
+
+@v1_router.get(
+    "/me",
+    response_model=MeResponse,
+    summary="Return the currently-configured single user",
+)
+async def get_me(session: AsyncSession = Depends(get_session)) -> MeResponse:
+    """Return the user whose email matches ``settings.daymark_user_email``.
+
+    The row is guaranteed to exist by the startup seed (see
+    :func:`lifespan`). If the handler cannot find it, the seed either
+    did not run (lifespan misconfigured, tests bypassing startup, etc.)
+    or the row was manually deleted — both are **infrastructure bugs**,
+    not "user not found" errors. We surface 503 Service Unavailable
+    with a diagnostic message so operators can distinguish this case
+    from a genuine 404 on other endpoints later.
+    """
+
+    settings = get_settings()
+    result = await session.execute(
+        select(User).where(User.email == settings.daymark_user_email).limit(1),
+    )
+    user = result.scalar_one_or_none()
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Default user row is missing. The startup seed did not run or "
+                "the row was deleted out-of-band. Check the lifespan logs and "
+                "re-deploy."
+            ),
+        )
+    return MeResponse.model_validate(user)
 
 
 app.include_router(v1_router)

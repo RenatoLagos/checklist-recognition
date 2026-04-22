@@ -113,6 +113,14 @@ COPY --from=builder /opt/venv /opt/venv
 # traces and uvicorn --reload work if someone wants to poke at the container).
 COPY --from=builder /app/daymark_api /app/daymark_api
 
+# Alembic assets. The builder doesn't need these (hatchling builds a wheel
+# from `daymark_api/` alone; alembic is pulled in as a runtime dep by
+# pyproject.toml), but `make db-migrate` runs `alembic upgrade head` inside
+# the running container — which needs `alembic.ini` + the `alembic/` dir
+# (env.py, versions/) at WORKDIR so the CLI can find the config and scripts.
+COPY apps/api/alembic.ini /app/alembic.ini
+COPY apps/api/alembic /app/alembic
+
 # Writable data mount (compose mounts the host ./data here).
 RUN mkdir -p /app/data && chown -R app:app /app
 

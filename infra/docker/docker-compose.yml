@@ -54,6 +54,10 @@ services:
       # Default points at the `db` service by name; override in .env if needed.
       DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://daymark:${POSTGRES_PASSWORD}@db:5432/daymark}
       API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:3000}
+      # Single-user v1: the lifespan seed inserts / updates exactly this user.
+      # No default on purpose — we want the container to fail loudly if it's
+      # missing so silent multi-user drift can't happen.
+      DAYMARK_USER_EMAIL: ${DAYMARK_USER_EMAIL:?DAYMARK_USER_EMAIL must be set in .env}
       PYTHONUNBUFFERED: "1"
     depends_on:
       db:

@@ -210,6 +210,54 @@ def async_session_factory(
     )
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _rebind_app_engine_to_test_db(
+    async_engine: AsyncEngine,
+    async_session_factory: async_sessionmaker[AsyncSession],
+) -> Iterator[None]:
+    """Point the app's module-level engine/sessionmaker at the test DB.
+
+    ``daymark_api.core.db`` creates ``engine`` and ``AsyncSessionLocal`` at
+    module import time, reading ``DATABASE_URL`` once. By the time the
+    ``_created_test_database`` fixture swaps ``DATABASE_URL`` to the test DSN,
+    those objects are already bound to the dev DB — so the lifespan seed
+    would silently INSERT into the dev DB, not the disposable test DB, and
+    tests asserting via ``db_session`` would see zero rows.
+
+    Rebind both the ``daymark_api.core.db`` module globals AND the names
+    ``daymark_api.main`` captured at its own import (``from ...db import
+    AsyncSessionLocal, engine``) so the lifespan actually uses the test engine.
+
+    Restore on session teardown in case pytest reuses the process for
+    subsequent invocations.
+    """
+
+    import daymark_api.core.db as _db_module
+    import daymark_api.main as _main_module
+
+    original = (
+        _db_module.engine,
+        _db_module.AsyncSessionLocal,
+        _main_module.engine,
+        _main_module.AsyncSessionLocal,
+    )
+
+    _db_module.engine = async_engine
+    _db_module.AsyncSessionLocal = async_session_factory
+    _main_module.engine = async_engine
+    _main_module.AsyncSessionLocal = async_session_factory
+
+    try:
+        yield
+    finally:
+        (
+            _db_module.engine,
+            _db_module.AsyncSessionLocal,
+            _main_module.engine,
+            _main_module.AsyncSessionLocal,
+        ) = original
+
+
 @pytest.fixture
 async def db_session(async_engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
     """Yield a per-test :class:`AsyncSession` wrapped in a SAVEPOINT.

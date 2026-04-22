@@ -1,14 +1,12 @@
 """Pydantic schemas for the ``api/templates`` domain.
 
 This module pins the wire shape of every request and response the
-``/api/v1/templates`` router (and, in Phase 3, the nested
-``/api/v1/templates/{id}/items`` subroutes) emits. Four classes live here:
+``/api/v1/templates`` router (plus the nested
+``/api/v1/templates/{id}/items`` subroutes) emits. Seven classes live here:
 
 * :class:`TemplateItemRead` — response-only nested shape used by
-  :class:`TemplateRead`. We declare it in this phase (not the items phase)
-  because ``GET /api/v1/templates/{id}`` must already return the embedded
-  items array; the create / update / reorder schemas for items are
-  deliberately **not** declared yet — those are Phase 3 work.
+  :class:`TemplateRead`. Declared alongside the template schemas because
+  ``GET /api/v1/templates/{id}`` must return the embedded items array.
 
 * :class:`TemplateCreate` — strict request body for ``POST``. Inherits
   :class:`~daymark_api.schemas.common.StrictModel` so undeclared fields
@@ -29,14 +27,38 @@ This module pins the wire shape of every request and response the
   **not** on the wire — v1 is single-user and the field is implied by auth
   context; exposing it would leak schema detail the UI does not need.
 
+* :class:`TemplateItemCreate` — strict request body for ``POST
+  /templates/{id}/items``. ``template_id`` is NOT accepted from the wire
+  — it's derived from the path parameter — and server-controlled fields
+  (``id``, ``is_active``, ``created_at``) are intentionally absent so
+  ``extra="forbid"`` rejects any forged value.
+
+* :class:`TemplateItemUpdate` — strict request body for ``PATCH
+  /templates/{id}/items/{item_id}``. Every field is optional; the handler
+  applies ``model_dump(exclude_unset=True)`` so omitted keys leave the
+  column untouched (the same contract as :class:`TemplateUpdate`).
+
+* :class:`TemplateItemReorderRequest` / :class:`TemplateItemReorderEntry`
+  — the full-reorder payload for ``POST /templates/{id}/items/reorder``.
+  Per ADR-012 we do NOT enforce position_index uniqueness at the DB
+  level; instead, the validator on :class:`TemplateItemReorderRequest`
+  rejects duplicate IDs and duplicate position_index values at the wire
+  boundary, and the handler rejects partial payloads (any payload that
+  does not cover the full set of template items) with a 422.
+
 Design notes:
 
-* ``layout_config`` is ``dict[str, Any]``. The DB enforces that the column
-  is non-null; the extra validator on create rejects non-dict input so a
-  mistyped ``[]`` payload fails before reaching SQLAlchemy.
+* ``layout_config`` and ``roi_config`` are ``dict[str, Any]``. The DB
+  enforces the columns as non-null; the validators reject non-dict input
+  at the wire boundary so mistyped ``[]`` payloads fail before reaching
+  SQLAlchemy.
 * ``paper_size`` and ``language`` default to ``"A4"`` / ``"es"`` — same
   defaults the ORM and DB carry. Declaring them here keeps the OpenAPI
   schema honest about what the handler will insert when omitted.
+* ``position_index`` on :class:`TemplateItemCreate` is **optional**:
+  omitted means "append" — the handler computes the next ``max + 1`` (or
+  ``0`` when the template has no items). Explicit values are honored as
+  provided.
 """
 
 from __future__ import annotations
@@ -45,7 +67,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from daymark_api.schemas.common import (
     Language,
@@ -239,9 +261,190 @@ class TemplateRead(ReadModel):
     items: list[TemplateItemRead] = []
 
 
+class TemplateItemCreate(StrictModel):
+    """Request body for ``POST /api/v1/templates/{template_id}/items``.
+
+    The parent template is resolved from the path parameter
+    (``{template_id}``) and never read from the body — we therefore omit
+    ``template_id`` from this schema so ``extra="forbid"`` rejects any
+    client attempt to forge it. Server-controlled columns (``id``,
+    ``is_active``, ``created_at``) are likewise absent: ``is_active``
+    defaults to ``True`` at the DB level for fresh rows and can only be
+    mutated later via :class:`TemplateItemUpdate`.
+
+    Attributes:
+        label: Short printed text beside the cell (e.g. "Agua 2L"). The
+            DB column tolerates up to 255 chars; ``min_length=1`` keeps
+            empty strings from reaching the INSERT.
+        description: Optional longer explanation. Capped at 1024 chars to
+            match the DB column.
+        type: One of ``checkbox`` / ``text`` / ``number`` — closed literal
+            :class:`TemplateItemType`. Invalid values produce 422.
+        position_index: Rendering order. **Optional**: ``None`` means
+            "append to the end" — the handler computes the next ``max + 1``
+            (or ``0`` when the template has no items yet). An explicit
+            non-negative integer is honored as-is; ADR-012 does NOT
+            enforce uniqueness at the DB level, so collisions with
+            existing rows are the caller's responsibility.
+        roi_config: JSONB blob of CV region-of-interest hints. Defaults
+            to an empty dict so the DB INSERT always has a non-null value;
+            the validator rejects non-dict payloads at the wire boundary.
+        is_required: Reserved for future validation rules; unused in v1
+            but declared so the schema matches the DB column shape.
+    """
+
+    label: str = Field(..., min_length=1, max_length=255)
+    description: str | None = Field(None, max_length=1024)
+    type: TemplateItemType
+    position_index: int | None = Field(None, ge=0)
+    roi_config: dict[str, Any] = Field(default_factory=dict)
+    is_required: bool = False
+
+    @field_validator("roi_config", mode="before")
+    @classmethod
+    def _reject_non_dict_roi(cls, value: Any) -> Any:
+        """Reject non-dict ``roi_config`` payloads at the wire boundary.
+
+        Same reasoning as :meth:`TemplateCreate._reject_non_dict_layout`:
+        Pydantic's default coercion is too permissive for JSONB blob
+        columns. Forcing dict-only here keeps SQLAlchemy from ever
+        receiving a list or scalar for what the DB expects as an object.
+        """
+
+        if not isinstance(value, dict):
+            raise ValueError("roi_config must be a JSON object (dict)")
+        return value
+
+
+class TemplateItemUpdate(StrictModel):
+    """Request body for ``PATCH /api/v1/templates/{template_id}/items/{item_id}``.
+
+    Every field is :class:`~typing.Optional` with ``None`` default so
+    partial updates work: handlers call ``model_dump(exclude_unset=True)``
+    to collapse the payload to "just what the caller sent", then apply
+    those keys to the ORM instance. ``template_id`` is absent from this
+    schema — items cannot be moved between templates via PATCH; the
+    frontend does that by DELETE-ing and re-POSTing.
+
+    Attributes:
+        label / description / type / position_index / roi_config /
+        is_required / is_active: Same shapes as
+        :class:`TemplateItemCreate`, but every field is optional so
+        ``PATCH`` can update a single column without restating the whole
+        item. ``is_active`` is editable here (a caller can soft-hide an
+        item by flipping it to False), but note ADR-011 says items are
+        hard-deleted in v1 — the field exists primarily for forward
+        compatibility with future soft-delete semantics.
+    """
+
+    label: str | None = Field(None, min_length=1, max_length=255)
+    description: str | None = Field(None, max_length=1024)
+    type: TemplateItemType | None = None
+    position_index: int | None = Field(None, ge=0)
+    roi_config: dict[str, Any] | None = None
+    is_required: bool | None = None
+    is_active: bool | None = None
+
+    @field_validator("roi_config", mode="before")
+    @classmethod
+    def _reject_non_dict_roi(cls, value: Any) -> Any:
+        """Same dict-only guard as :class:`TemplateItemCreate` on partial updates.
+
+        Allows ``None`` so omitted keys thread through ``exclude_unset``
+        cleanly; rejects any non-``None`` non-dict input so a client
+        cannot downgrade the column to ``[]`` or a scalar via PATCH.
+        """
+
+        if value is None:
+            return value
+        if not isinstance(value, dict):
+            raise ValueError("roi_config must be a JSON object (dict)")
+        return value
+
+
+class TemplateItemReorderEntry(StrictModel):
+    """A single ``(id, position_index)`` pair inside a reorder request.
+
+    Attributes:
+        id: UUIDv7 of an existing :class:`~daymark_api.models.template_item.TemplateItem`
+            row that belongs to the parent template resolved from the
+            path parameter. The handler enforces "belongs to parent";
+            this schema only ensures the value parses as a UUID.
+        position_index: Target rendering position for the row identified
+            by ``id``. Must be ``>= 0``. Cross-entry uniqueness
+            (no two entries at the same index) is enforced at the
+            :class:`TemplateItemReorderRequest` validator, not here.
+    """
+
+    id: UUID
+    position_index: int = Field(..., ge=0)
+
+
+class TemplateItemReorderRequest(StrictModel):
+    """Full-reorder payload for ``POST /templates/{id}/items/reorder``.
+
+    Per ADR-012 this is a **full** reorder — the payload MUST cover every
+    active item of the parent template. Partial reorders are not
+    supported; the handler returns 422 when the payload set does not
+    exactly match the DB set. We do NOT enforce a DB-level UNIQUE on
+    ``(template_id, position_index)`` (the full-rewrite UPDATE path would
+    briefly violate it mid-transaction), so duplicate-position and
+    duplicate-id validation lives here at the schema boundary.
+
+    Attributes:
+        items: The list of ``(id, position_index)`` reassignments. The
+            ``min_length=1`` guard keeps empty payloads from reaching the
+            handler (an empty reorder is always wrong — either the
+            template has no items and the call is pointless, or the
+            caller dropped items from the payload by accident).
+
+    Validators:
+        :meth:`_reject_duplicates` — collision detection on both ``id``
+            and ``position_index``. A duplicate ID means the caller
+            accidentally asked to move the same row to two different
+            positions; a duplicate position_index would leave two items
+            fighting for the same slot (ADR-012 explicitly disallows
+            this at the app layer, since the DB is not enforcing it).
+    """
+
+    items: list[TemplateItemReorderEntry] = Field(..., min_length=1)
+
+    @model_validator(mode="after")
+    def _reject_duplicates(self) -> TemplateItemReorderRequest:
+        """Reject duplicate IDs or duplicate position_index values.
+
+        Two distinct duplicate checks:
+
+        1. **Duplicate IDs** — the same item cannot appear twice in the
+           reorder list. Caught here so the handler never has to decide
+           which of two conflicting positions "wins" for the same row.
+        2. **Duplicate position_index** — two different items cannot be
+           mapped to the same final slot. Since ADR-012 removed the DB
+           UNIQUE on ``(template_id, position_index)``, this is the
+           only layer that catches the clash before the COMMIT.
+
+        Both are 422 at the wire boundary (Pydantic converts the
+        :class:`ValueError` to a validation error automatically).
+        """
+
+        ids = [entry.id for entry in self.items]
+        if len(set(ids)) != len(ids):
+            raise ValueError("duplicate item ids in reorder payload")
+
+        positions = [entry.position_index for entry in self.items]
+        if len(set(positions)) != len(positions):
+            raise ValueError("duplicate position_index values in reorder payload")
+
+        return self
+
+
 __all__ = [
     "TemplateCreate",
+    "TemplateItemCreate",
     "TemplateItemRead",
+    "TemplateItemReorderEntry",
+    "TemplateItemReorderRequest",
+    "TemplateItemUpdate",
     "TemplateRead",
     "TemplateUpdate",
 ]

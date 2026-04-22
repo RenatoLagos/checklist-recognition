@@ -1,0 +1,17 @@
+{
+  "name": "daymark",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Daymark monorepo root — printable habit tracker (web + api + scan pipeline).",
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=20.11.0",
+    "pnpm": ">=9.0.0 <10.0.0"
+  },
+  "scripts": {
+    "web": "pnpm --filter @daymark/web",
+    "lint": "pnpm -r --if-present lint",
+    "test": "pnpm -r --if-present test",
+    "build": "pnpm -r --if-present build"
+  }
+}

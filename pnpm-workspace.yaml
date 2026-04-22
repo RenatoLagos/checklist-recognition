@@ -1,3 +1,5 @@
+# services/* is intentionally excluded — Python services are managed by uv
+# with per-package pyproject.toml, not by pnpm. Do not add services/* here.
 packages:
   - "apps/*"
   - "packages/*"

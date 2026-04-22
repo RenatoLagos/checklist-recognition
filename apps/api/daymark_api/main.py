@@ -45,6 +45,7 @@ from daymark_api.core.db import AsyncSessionLocal, engine, get_session
 from daymark_api.core.errors import register_error_handlers
 from daymark_api.core.seed import ensure_default_user
 from daymark_api.models.user import User
+from daymark_api.routers.templates import router as templates_router
 
 logger = logging.getLogger(__name__)
 
@@ -167,5 +168,11 @@ async def get_me(session: AsyncSession = Depends(get_session)) -> MeResponse:
         )
     return MeResponse.model_validate(user)
 
+
+# Mount domain routers under the shared ``/api/v1`` prefix. Each router
+# owns its own URL prefix (e.g. ``/templates``) and tag metadata, so
+# adding a new domain is a two-line change: one import above, one
+# ``include_router`` call here.
+v1_router.include_router(templates_router)
 
 app.include_router(v1_router)

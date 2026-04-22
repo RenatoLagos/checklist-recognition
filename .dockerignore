@@ -69,3 +69,7 @@ infra/docker/docker-compose.yml
 docs
 README.md
 **/README.md
+# Exception: hatchling reads apps/api/README.md at wheel-build time because
+# pyproject.toml declares `readme = "README.md"`. Without this un-ignore the
+# builder stage fails with "Readme file does not exist".
+!apps/api/README.md

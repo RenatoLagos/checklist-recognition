@@ -10,7 +10,7 @@ SHELL := /bin/bash
 # this so swapping the compose file or adding a global flag touches one line.
 COMPOSE = docker compose --env-file .env -f infra/docker/docker-compose.yml --project-directory .
 
-.PHONY: help up down logs db-migrate db-revision db-downgrade db-reset test-api shell-api psql
+.PHONY: help up up-build rebuild down logs db-migrate db-revision db-downgrade db-reset test-api shell-api psql
 
 .DEFAULT_GOAL := help
 
@@ -18,13 +18,15 @@ help: ## Show this help.
 	@echo "Daymark — make targets:"
 	@echo ""
 	@echo "  up              Boot the full stack (db + api + web) and wait for health."
+	@echo "  up-build        Same as 'up' but forces a rebuild of api/web images."
+	@echo "  rebuild         down -v + up --build (use after Dockerfile or pyproject changes)."
 	@echo "  down            Stop the stack and remove volumes."
 	@echo "  logs            Tail logs from every service."
 	@echo ""
 	@echo "  db-migrate      Run 'alembic upgrade head' inside the api container."
 	@echo "  db-revision     Create a new Alembic revision. Usage: make db-revision MSG=\"add foo\""
 	@echo "  db-downgrade    Roll the DB back one revision."
-	@echo "  db-reset        Full wipe: down -v, up, db-migrate."
+	@echo "  db-reset        Full wipe: down -v, up --build, db-migrate."
 	@echo ""
 	@echo "  test-api        Run pytest inside the api container."
 	@echo "  shell-api       Open an interactive bash shell in the api container."
@@ -32,6 +34,13 @@ help: ## Show this help.
 
 up: ## Boot the full stack.
 	$(COMPOSE) up --wait
+
+up-build: ## Boot the full stack, forcing image rebuild.
+	$(COMPOSE) up --wait --build
+
+rebuild: ## Wipe and rebuild from zero (needed after Dockerfile or pyproject changes).
+	$(COMPOSE) down -v
+	$(COMPOSE) up --wait --build
 
 down: ## Stop the stack and remove volumes.
 	$(COMPOSE) down -v
@@ -52,9 +61,9 @@ db-revision: ## Create a new Alembic revision. Requires MSG="...".
 db-downgrade: ## Roll the DB back one revision.
 	$(COMPOSE) exec api alembic downgrade -1
 
-db-reset: ## Full wipe + fresh migrate (destructive: drops the volume).
+db-reset: ## Full wipe + rebuild + fresh migrate (destructive: drops the volume and rebuilds images).
 	$(COMPOSE) down -v
-	$(COMPOSE) up --wait
+	$(COMPOSE) up --wait --build
 	$(COMPOSE) exec api alembic upgrade head
 
 test-api: ## Run pytest inside the api container.

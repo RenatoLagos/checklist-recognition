@@ -54,8 +54,10 @@ RUN pip install --no-cache-dir "uv>=0.4.0,<1.0.0"
 WORKDIR /app
 
 # Copy only the manifest first so dependency resolution is cached independently
-# of application source changes.
+# of application source changes. README is required because pyproject.toml
+# declares `readme = "README.md"` and hatchling validates it exists at build time.
 COPY apps/api/pyproject.toml /app/pyproject.toml
+COPY apps/api/README.md /app/README.md
 
 # Create venv. uv reads `[project].dependencies` from pyproject.toml and
 # installs them (without dev extras) when we later run `uv pip install .`.

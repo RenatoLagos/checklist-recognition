@@ -1,0 +1,97 @@
+"""ORM model for the ``scans`` table.
+
+A **scan** is a photograph of a printed page uploaded by the user, and
+every attempt at extracting structured results from it. One
+``page_instance`` can have many scans (retries, multiple cameras, edits).
+
+The pipeline is async: ``processing_status`` walks through
+``pending`` → ``processing`` → (``completed`` | ``failed`` |
+``needs_review``). The raw CV/OCR blobs are kept in JSONB so a later
+worker can re-score or re-classify without requiring a new upload.
+``CreatedAtMixin`` reflects the append-only contract — the status
+transitions are the only meaningful mutation and are tracked via
+``processed_at``, not a generic ``updated_at``.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PgUUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from daymark_api.core.base import Base, CreatedAtMixin, UUIDPrimaryKey
+
+if TYPE_CHECKING:
+    import uuid
+
+    from daymark_api.models.item_result import ItemResult
+    from daymark_api.models.page_instance import PageInstance
+
+
+class Scan(Base, UUIDPrimaryKey, CreatedAtMixin):
+    """One photographed page processed through the CV/OCR pipeline.
+
+    Attributes:
+        page_instance_id: FK to :class:`PageInstance`. ``ON DELETE
+            RESTRICT`` — scans are evidence; losing the source page
+            without resolving its scans first would produce orphaned
+            JSON blobs we can't map back to reality.
+        image_path: Where the uploaded image lives (local disk in v1,
+            object storage later). The worker reads from here.
+        processing_status: One of ``pending`` / ``processing`` /
+            ``completed`` / ``failed`` / ``needs_review``. Enforced by
+            ``ck_scans_processing_status``.
+        raw_cv: JSONB blob of the CV worker's output (bounding boxes,
+            confidences per ROI). Nullable because the ``pending`` and
+            ``failed`` states may legitimately have no CV output.
+        raw_ocr: JSONB blob of the OCR worker's output. Same
+            nullability story as ``raw_cv``.
+        error: Human-readable failure detail when ``processing_status``
+            is ``failed`` or ``needs_review``.
+        processed_at: Timestamp of the transition out of
+            ``processing``. Domain-specific; ``updated_at`` would be
+            strictly less informative here.
+    """
+
+    __tablename__ = "scans"
+    __table_args__ = (
+        CheckConstraint(
+            "processing_status IN ('pending', 'processing', 'completed', 'failed', 'needs_review')",
+            name="ck_scans_processing_status",
+        ),
+    )
+
+    page_instance_id: Mapped["uuid.UUID"] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("page_instances.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    image_path: Mapped[str] = mapped_column(String(512), nullable=False)
+    processing_status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="pending",
+        server_default="pending",
+    )
+    raw_cv: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    raw_ocr: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    error: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    processed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    page_instance: Mapped["PageInstance"] = relationship(
+        "PageInstance",
+        back_populates="scans",
+    )
+    item_results: Mapped[list["ItemResult"]] = relationship(
+        "ItemResult",
+        back_populates="scan",
+    )
+
+
+__all__ = ["Scan"]

@@ -1,0 +1,115 @@
+"""ORM model for the ``page_instances`` table.
+
+A **page instance** is a concrete, dated, printable page generated from a
+template. It embeds everything needed to reproduce the PDF later:
+
+* ``template_id`` + ``template_version`` — the version snapshot is
+  authoritative, not the current row in ``templates`` (which may have
+  been edited since).
+* ``challenge_id`` + ``challenge_day`` / ``challenge_total`` — optional,
+  only set when the page belongs to a running challenge. Day/total are
+  denormalized from the challenge so rendering doesn't need a JOIN.
+* ``display_date`` — the **rendered** date string ("Lunes 04 de Abril"),
+  stored verbatim so locale changes on the server don't retroactively
+  mutate the text printed on archived pages.
+* ``iso_date`` — the machine-indexable version for range queries; the
+  lookup hot-path is "pages between X and Y", so it carries an explicit
+  index (``ix_page_instances_iso_date``).
+* ``qr_payload`` — the JSONB blob encoded into the page's QR code,
+  kept verbatim so scans can verify the page identity post-facto.
+* ``pdf_file_path`` — where the rendered PDF lives (local disk in v1;
+  S3-compatible path in future).
+
+Page instances are append-only: the row is written once at render time,
+scans attach to it, item_results attach to it, and nothing else mutates.
+``CreatedAtMixin`` reflects this contract.
+"""
+
+from __future__ import annotations
+
+from datetime import date as date_type
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import Date, ForeignKey, Index, Integer, String
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PgUUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from daymark_api.core.base import Base, CreatedAtMixin, UUIDPrimaryKey
+
+if TYPE_CHECKING:
+    import uuid
+
+    from daymark_api.models.challenge import Challenge
+    from daymark_api.models.item_result import ItemResult
+    from daymark_api.models.scan import Scan
+    from daymark_api.models.template import Template
+
+
+class PageInstance(Base, UUIDPrimaryKey, CreatedAtMixin):
+    """A rendered, dated, printable page.
+
+    Attributes:
+        template_id: FK to :class:`Template`. ``ON DELETE RESTRICT`` —
+            deleting the source template would orphan the page's layout
+            reference.
+        template_version: Snapshot of the template's ``version`` at
+            render time. The renderer uses *this*, not
+            ``template.version``, so old pages stay reproducible after
+            the template evolves.
+        challenge_id: FK to :class:`Challenge`, nullable — not every
+            page belongs to a challenge.
+        challenge_day: 1-based day within the challenge; nullable (only
+            meaningful when ``challenge_id`` is set).
+        challenge_total: Challenge length at render time, denormalized
+            so rendering doesn't need a JOIN.
+        display_date: Verbatim date string rendered on the page
+            ("Lunes 04 de Abril"); stored so a later locale change does
+            not mutate archived pages.
+        iso_date: ISO-formatted date used for range queries.
+        qr_payload: JSONB blob that the page's QR code encodes;
+            the scan pipeline reads it back to identify the page.
+        pdf_file_path: Where the rendered PDF lives.
+    """
+
+    __tablename__ = "page_instances"
+    __table_args__ = (
+        Index("ix_page_instances_iso_date", "iso_date"),
+    )
+
+    template_id: Mapped["uuid.UUID"] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("templates.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    template_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    challenge_id: Mapped["uuid.UUID | None"] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("challenges.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    challenge_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    challenge_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    display_date: Mapped[str] = mapped_column(String(128), nullable=False)
+    iso_date: Mapped[date_type] = mapped_column(Date, nullable=False)
+    qr_payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    pdf_file_path: Mapped[str] = mapped_column(String(512), nullable=False)
+
+    template: Mapped["Template"] = relationship(
+        "Template",
+        back_populates="page_instances",
+    )
+    challenge: Mapped["Challenge | None"] = relationship(
+        "Challenge",
+        back_populates="page_instances",
+    )
+    scans: Mapped[list["Scan"]] = relationship(
+        "Scan",
+        back_populates="page_instance",
+    )
+    item_results: Mapped[list["ItemResult"]] = relationship(
+        "ItemResult",
+        back_populates="page_instance",
+    )
+
+
+__all__ = ["PageInstance"]

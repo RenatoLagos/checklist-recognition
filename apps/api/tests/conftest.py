@@ -27,7 +27,8 @@ from __future__ import annotations
 import asyncio
 import os
 import secrets
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -49,6 +50,10 @@ from sqlalchemy.pool import NullPool
 from daymark_api.core.config import get_settings
 from daymark_api.core.db import get_session
 from daymark_api.main import app as _fastapi_app
+from daymark_api.models.challenge import Challenge
+from daymark_api.models.template import Template
+from daymark_api.models.template_item import TemplateItem
+from daymark_api.models.user import User
 
 _DEV_DB_NAME = "daymark"
 _ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
@@ -337,3 +342,205 @@ async def client(app_with_db: object) -> AsyncIterator[AsyncClient]:
             base_url="http://testserver",
         ) as http_client:
             yield http_client
+
+
+# ---------------------------------------------------------------------------
+# Multi-user fixtures (Phase 5)
+#
+# The M2 router enforces user-scoping at every handler via
+# ``user_scoped_select``. To prove the guardrail holds in every direction
+# we need a second ``User`` plus factory helpers that insert owned rows
+# without running them through the API (the API is authed as the seeded
+# user; inserting "other user" rows via the API would be impossible by
+# definition). All fixtures below share the per-test savepoint-wrapped
+# ``db_session``, so any row they create is rolled back at teardown —
+# tests never see each other's state, the same contract the seeded
+# ``client`` fixture honors for API-created rows.
+#
+# Why ``flush()`` (not ``commit()``)?
+# ``db_session`` runs inside a SAVEPOINT; ``commit()`` on the session
+# releases the inner savepoint (and the conftest's
+# ``after_transaction_end`` listener re-opens one), so both approaches
+# eventually roll back on teardown. We use ``flush()`` for the
+# factory helpers because that's the minimum needed to assign
+# server-default columns (``id``, ``created_at``, ``updated_at``) to the
+# in-memory ORM instance, and it avoids an extra round-trip through the
+# savepoint restart machinery. The existing inline "other-user" blocks
+# in ``test_templates_crud.py`` etc. use ``commit()`` for historical
+# reasons — both work, but ``flush()`` is cheaper.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def other_user(db_session: AsyncSession) -> User:
+    """Insert a second :class:`User` row distinct from the seeded user.
+
+    Used by the cross-user guardrail tests: the API always authenticates
+    as the seeded user (email = ``settings.daymark_user_email``), so to
+    prove that a row owned by someone else returns 404 we need a second
+    user row that is **not** the seed.
+
+    Scope is function (per-test) so the row lives inside the savepoint
+    opened by :func:`db_session` and is rolled back on teardown — no
+    cross-test bleed even if two tests grab this fixture with the same
+    email.
+
+    The chosen email (``other@example.com``) is deliberately NOT
+    ``DAYMARK_USER_EMAIL`` — ``get_current_user`` looks up by the settings
+    email, so an ``other@`` row is invisible to the auth dependency and
+    any template / challenge attached to it is by construction foreign.
+    """
+
+    user = User(email="other@example.com", display_name="other")
+    db_session.add(user)
+    await db_session.flush()
+    return user
+
+
+@pytest.fixture
+async def make_template(
+    db_session: AsyncSession,
+) -> Callable[..., Awaitable[Template]]:
+    """Return an async factory that creates :class:`Template` rows owned by a user.
+
+    Usage::
+
+        tpl = await make_template(other_user)
+        tpl_b = await make_template(other_user, name="custom", paper_size="Letter")
+
+    Defaults mirror the ORM / DB defaults for anything the test does not
+    care about, so callers only need to override the fields that matter
+    to the assertion they're about to make. Rows are inserted via
+    ``session.add + flush`` so server-assigned columns (``id``,
+    ``created_at``, ``updated_at``) are populated before the caller uses
+    them; the outer savepoint is still the one owned by
+    :func:`db_session`, so teardown rolls everything back.
+
+    Factory signature::
+
+        async def _make(user: User, **overrides) -> Template: ...
+
+    Parameters:
+        user: The :class:`User` the template should belong to. Typically
+            :fixture:`other_user` in cross-user guardrail tests.
+        **overrides: Any :class:`Template` column name (e.g. ``name``,
+            ``paper_size``, ``is_active``) to override the default.
+    """
+
+    async def _make(user: User, **overrides: object) -> Template:
+        defaults: dict[str, object] = {
+            "name": "Test Template",
+            "title": "Test",
+            "paper_size": "A4",
+            "language": "es",
+            "version": 1,
+            "layout_config": {},
+            "is_active": True,
+        }
+        defaults.update(overrides)
+        template = Template(user_id=user.id, **defaults)
+        db_session.add(template)
+        await db_session.flush()
+        return template
+
+    return _make
+
+
+@pytest.fixture
+async def make_challenge(
+    db_session: AsyncSession,
+) -> Callable[..., Awaitable[Challenge]]:
+    """Return an async factory that creates :class:`Challenge` rows owned by a user.
+
+    Usage::
+
+        ch = await make_challenge(other_user)
+        ch_b = await make_challenge(other_user, total_days=60, status="completed")
+
+    Defaults are sensible for the "fresh active challenge" case — the
+    common shape across M2 challenge tests. Callers override whatever
+    they need via kwargs. Insertion goes through ``session.add + flush``
+    against the savepoint-scoped :func:`db_session`, so rows disappear at
+    teardown with everything else.
+
+    Factory signature::
+
+        async def _make(user: User, **overrides) -> Challenge: ...
+
+    Parameters:
+        user: The :class:`User` the challenge should belong to.
+        **overrides: Any :class:`Challenge` column name (``name``,
+            ``total_days``, ``start_date``, ``status``, etc.) to override
+            the default.
+    """
+
+    async def _make(user: User, **overrides: object) -> Challenge:
+        defaults: dict[str, object] = {
+            "name": "Test Challenge",
+            "total_days": 30,
+            "start_date": date.today(),
+            "status": "active",
+        }
+        defaults.update(overrides)
+        challenge = Challenge(user_id=user.id, **defaults)
+        db_session.add(challenge)
+        await db_session.flush()
+        return challenge
+
+    return _make
+
+
+@pytest.fixture
+async def make_template_item(
+    db_session: AsyncSession,
+) -> Callable[..., Awaitable[TemplateItem]]:
+    """Return an async factory that creates :class:`TemplateItem` rows on a template.
+
+    Usage::
+
+        item = await make_template_item(some_template)
+        item_b = await make_template_item(
+            some_template,
+            label="custom",
+            position_index=3,
+            type="text",
+        )
+
+    Unlike the template / challenge factories, this one takes a
+    :class:`Template` (not a :class:`User`) because items belong to
+    templates via ``template_id`` — the owning user is transitively
+    determined by the parent's ``user_id``. The factory is especially
+    useful for cross-user tests that need to seed a row under another
+    user's template to probe the guardrail.
+
+    Defaults mirror the DB defaults for columns the caller does not
+    override. Insertion goes through ``session.add + flush`` against the
+    savepoint-scoped :func:`db_session`.
+
+    Factory signature::
+
+        async def _make(template: Template, **overrides) -> TemplateItem: ...
+
+    Parameters:
+        template: The :class:`Template` the item should belong to.
+        **overrides: Any :class:`TemplateItem` column name
+            (``label``, ``type``, ``position_index``, ``roi_config``,
+            ``is_required``, ``is_active``) to override the default.
+    """
+
+    async def _make(template: Template, **overrides: object) -> TemplateItem:
+        defaults: dict[str, object] = {
+            "label": "Item",
+            "type": "checkbox",
+            "position_index": 0,
+            "roi_config": {},
+            "is_required": False,
+            "is_active": True,
+        }
+        defaults.update(overrides)
+        item = TemplateItem(template_id=template.id, **defaults)
+        db_session.add(item)
+        await db_session.flush()
+        return item
+
+    return _make

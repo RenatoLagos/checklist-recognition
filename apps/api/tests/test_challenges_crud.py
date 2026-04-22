@@ -23,7 +23,7 @@ so the supporting template is mandatory scaffolding, not accidental.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
@@ -325,6 +325,64 @@ async def test_patch_abandoned_to_completed_returns_422(
     detail = response.json()["detail"]
     assert "abandoned" in detail
     assert "completed" in detail
+
+
+@pytest.mark.asyncio
+async def test_patch_end_date_alone_that_would_make_end_before_start_returns_422(
+    client: AsyncClient,
+) -> None:
+    """PATCH with only ``end_date`` that lands before the stored ``start_date`` → 422.
+
+    Exercises the router's :func:`_validate_post_merge_dates` helper:
+    the schema-level ``model_validator`` on
+    :class:`~daymark_api.schemas.challenges.ChallengeUpdate` only fires
+    when BOTH dates are in the payload (because a Pydantic validator
+    can only see what the caller sent). A PATCH body that touches only
+    ``end_date`` slips past the schema guard; without the router-level
+    post-merge re-check, we'd silently COMMIT a nonsensical
+    ``end_date < start_date`` row.
+
+    This test pins the router guard: create a challenge with
+    ``start_date = today`` and ``end_date = today + 30`` (both valid
+    together), then PATCH with ``end_date = today - 1`` (no
+    ``start_date`` in the body). The merged pair would violate
+    ``start_date <= end_date``, so the router returns 422 with the
+    exact detail message the schema-level check produces. The error
+    shape stays consistent across the two validation layers so the
+    frontend never has to branch on "which check caught it".
+    """
+
+    today = date.today()
+    created = await _create_challenge_via_api(
+        client,
+        name="post-merge-check",
+        total_days=30,
+        start_date=today.isoformat(),
+        end_date=(today + timedelta(days=30)).isoformat(),
+    )
+    # Sanity: the pair is valid at create time.
+    assert created["start_date"] == today.isoformat()
+    assert created["end_date"] == (today + timedelta(days=30)).isoformat()
+
+    # PATCH only end_date with a value that predates the stored start.
+    bad_end = today - timedelta(days=1)
+    response = await client.patch(
+        f"/api/v1/challenges/{created['id']}",
+        json={"end_date": bad_end.isoformat()},
+    )
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert "end_date" in detail
+    assert "start_date" in detail
+
+    # The challenge stayed untouched — the router raised BEFORE the
+    # ORM mutation landed.
+    readback = await client.get(f"/api/v1/challenges/{created['id']}")
+    assert readback.status_code == 200
+    body = readback.json()
+    assert body["start_date"] == today.isoformat()
+    assert body["end_date"] == (today + timedelta(days=30)).isoformat()
 
 
 @pytest.mark.asyncio

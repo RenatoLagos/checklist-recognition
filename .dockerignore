@@ -1,0 +1,71 @@
+# Daymark — Docker build context exclusions.
+#
+# Context is the repo ROOT (../.. from infra/docker/docker-compose.yml).
+# We keep the context lean to speed up builds and avoid leaking host state into
+# images. Entries that LOOK redundant with .gitignore are repeated here on
+# purpose: .dockerignore is independent, and missing an entry here means that
+# file gets shipped into `docker build` regardless of .gitignore.
+
+# --- Version control / meta ---
+.git
+.gitignore
+.gitattributes
+.github
+.claude
+CHANGELOG.md
+CONTRIBUTING.md
+LICENSE
+
+# --- Environment / secrets ---
+.env
+.env.*
+!.env.example
+
+# --- Node / JS ---
+**/node_modules
+**/.next
+**/dist
+**/build
+**/coverage
+**/playwright-report
+**/.turbo
+**/.eslintcache
+**/tsconfig.tsbuildinfo
+
+# --- Python ---
+**/.venv
+**/venv
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/*.pyd
+**/*.egg-info
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/.hypothesis
+
+# --- Runtime data (bind-mounted at run time, not baked in) ---
+data
+
+# --- Local test output ---
+**/.coverage
+**/htmlcov
+**/test-results
+
+# --- Editor / OS noise ---
+.idea
+.vscode
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# --- Docker self-references (Dockerfiles are referenced via `dockerfile:`
+#     in compose, so shipping them in every build context is wasteful). ---
+infra/docker/docker-compose.yml
+
+# --- Docs (not needed to build images) ---
+docs
+README.md
+**/README.md

@@ -1,0 +1,115 @@
+# Daymark — local/dev Compose stack (Milestone 0).
+#
+# Run from this directory:
+#     docker compose up --wait
+#
+# The stack is three services wired via healthchecks:
+#   db  → postgres:16-alpine (persistent volume db-data)
+#   api → FastAPI / uvicorn, built from ../../infra/docker/api.Dockerfile
+#   web → Next.js 15 standalone, built from ../../infra/docker/web.Dockerfile
+#
+# Build contexts are the REPO ROOT (../..), so Dockerfile COPY paths are
+# relative to the repo root (e.g. `apps/api/pyproject.toml`).
+#
+# Compose Specification v2 (no top-level `version:` key — it's ignored since
+# Compose v2 anyway).
+
+name: daymark
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: daymark-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: daymark
+      POSTGRES_USER: daymark
+      # No default for the password: force the dev to set it in `.env` so we
+      # never ship a hardcoded credential, even for local use.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    ports:
+      # Exposed to host for local psql / CLI tooling. Safe because Compose
+      # binds to 127.0.0.1 by default on Docker Desktop; on Linux hosts,
+      # prefer `127.0.0.1:5432:5432` if you want to lock it down.
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U daymark -d daymark"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    networks:
+      - default
+
+  api:
+    build:
+      context: ../..
+      dockerfile: infra/docker/api.Dockerfile
+    image: daymark-api:dev
+    container_name: daymark-api
+    restart: unless-stopped
+    environment:
+      # Default points at the `db` service by name; override in .env if needed.
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://daymark:${POSTGRES_PASSWORD}@db:5432/daymark}
+      API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:3000}
+      PYTHONUNBUFFERED: "1"
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    volumes:
+      # Runtime data (generated PDFs, scan uploads, etc.) persists on the host.
+      - ../../data:/app/data
+    healthcheck:
+      # Mirrors the HEALTHCHECK declared in api.Dockerfile so `compose up --wait`
+      # blocks until /api/v1/health actually answers 200.
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - "import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3).status == 200 else sys.exit(1)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - default
+
+  web:
+    build:
+      context: ../..
+      dockerfile: infra/docker/web.Dockerfile
+    image: daymark-web:dev
+    container_name: daymark-web
+    restart: unless-stopped
+    environment:
+      # In-cluster calls use the service DNS name `api`. Browser-side code
+      # should use NEXT_PUBLIC_API_URL from the host perspective if applicable
+      # (currently the same — same-origin proxy not yet set up).
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://api:8000/api/v1}
+      NODE_ENV: production
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - default
+
+volumes:
+  db-data:
+    name: daymark-db-data
+
+networks:
+  default:
+    name: daymark-net
+    driver: bridge

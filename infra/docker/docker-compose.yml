@@ -1,7 +1,14 @@
-# Daymark — local/dev Compose stack (Milestone 0).
+# Daymark — local/dev Compose stack.
 #
-# Run from this directory:
-#     docker compose up --wait
+# Preferred: use the repo-root Makefile (`make up`, `make rebuild`, etc.) which
+# wires `--env-file` correctly.
+#
+# Raw invocation (from the REPO ROOT):
+#     docker compose --env-file .env -f infra/docker/docker-compose.yml up --wait
+#
+# Do NOT pass --project-directory — it triggers a BuildKit path-resolution bug
+# with relative build.contexts. Without it, relative paths resolve from this
+# file's directory (infra/docker/), which is what ../.. expects.
 #
 # The stack is three services wired via healthchecks:
 #   db  → postgres:16-alpine (persistent volume db-data)

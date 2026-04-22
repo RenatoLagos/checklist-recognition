@@ -68,10 +68,12 @@ RUN uv venv /opt/venv
 # hatchling builds a wheel from it.)
 COPY apps/api/daymark_api /app/daymark_api
 
-# Install the project + its runtime deps into the venv in a single pass.
-# Dev extras (pytest, ruff, mypy, httpx) are NOT included — they live under
-# `[project.optional-dependencies].dev` which `uv pip install .` ignores.
-RUN uv pip install --python /opt/venv/bin/python .
+# Install the project + its runtime deps AND the dev extras (pytest,
+# pytest-asyncio, httpx, asgi-lifespan, ruff, mypy) so `make test-api`
+# can exec pytest inside this container. The image is local/dev-only;
+# when we need a lean prod image later, split into a separate stage
+# that omits `[dev]`.
+RUN uv pip install --python /opt/venv/bin/python ".[dev]"
 
 # ---------- Stage 2: runtime ----------
 FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
@@ -120,6 +122,12 @@ COPY --from=builder /app/daymark_api /app/daymark_api
 # (env.py, versions/) at WORKDIR so the CLI can find the config and scripts.
 COPY apps/api/alembic.ini /app/alembic.ini
 COPY apps/api/alembic /app/alembic
+
+# Test assets. Required for `make test-api` (pytest runs inside the
+# container and needs both conftest + test files + the pyproject section
+# [tool.pytest.ini_options]).
+COPY --from=builder /app/pyproject.toml /app/pyproject.toml
+COPY apps/api/tests /app/tests
 
 # Writable data mount (compose mounts the host ./data here).
 RUN mkdir -p /app/data && chown -R app:app /app

@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from daymark_api.core.config import get_settings
 from daymark_api.core.db import AsyncSessionLocal, engine, get_session
+from daymark_api.core.errors import register_error_handlers
 from daymark_api.core.seed import ensure_default_user
 from daymark_api.models.user import User
 
@@ -95,6 +96,11 @@ app = FastAPI(
     description="HTTP API for the Daymark printable habit tracker.",
     lifespan=lifespan,
 )
+
+# Wire shared exception handlers (DomainError subclasses, IntegrityError,
+# NoResultFound) so every router that ships after this line inherits the
+# uniform ``{"detail": "..."}`` error shape without per-route boilerplate.
+register_error_handlers(app)
 
 v1_router = APIRouter(prefix=API_V1_PREFIX, tags=["v1"])
 

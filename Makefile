@@ -6,6 +6,13 @@
 
 SHELL := /bin/bash
 
+# Disable BuildKit bake. Compose v2 enables bake by default, and bake has a
+# known path-resolution bug when combined with --project-directory: it prepends
+# the user home dir instead of the project root, giving errors like
+# `resolve : lstat /home/<user>/infra: no such file or directory`.
+# Classic docker-buildx builder works fine; use it.
+export COMPOSE_BAKE := false
+
 # Single source of truth for the compose invocation. Every target below reuses
 # this so swapping the compose file or adding a global flag touches one line.
 COMPOSE = docker compose --env-file .env -f infra/docker/docker-compose.yml --project-directory .

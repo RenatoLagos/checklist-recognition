@@ -30,6 +30,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { useChallenge } from '@/lib/api/hooks/useChallenge';
+import { usePages } from '@/lib/api/hooks/usePages';
 import { ApiError } from '@/lib/api/hooks/useTemplate';
 import type { ChallengeStatus } from '@/lib/schemas/challenge';
 
@@ -60,6 +61,10 @@ export default function ChallengeDetailPage() {
   const id = toId(params?.id);
   const { data, isPending, isError, error, refetch, isFetching } =
     useChallenge(id);
+  // Progress indicator — runs in parallel with useChallenge; tolerates its
+  // own failure (we fall back to the prior "Instantiate a day…" copy rather
+  // than blocking the whole page for the pages count).
+  const pagesQuery = usePages(id);
 
   // Update document.title once data arrives so the browser tab reflects the
   // actual challenge name. The segment layout provides the SSR fallback.
@@ -152,15 +157,18 @@ export default function ChallengeDetailPage() {
 
       <Separator />
 
-      {/* M4 Phase 4: quick nav into the per-challenge pages list. Phase 5
-          polish will add a progress indicator (X of Y days instantiated). */}
+      {/* M4 Phase 5 (task 5.5): quick nav + progress indicator. */}
       <section className="flex items-center justify-between gap-2">
         <div>
           <h2 className="font-heading text-lg font-semibold tracking-tight">
             Pages
           </h2>
           <p className="text-sm text-muted-foreground">
-            Instantiate a day to start tracking entries.
+            {pagesQuery.isPending
+              ? 'Counting instantiated days…'
+              : pagesQuery.isError
+                ? 'Instantiate a day to start tracking entries.'
+                : `${pagesQuery.data?.length ?? 0} of ${data.total_days} days instantiated.`}
           </p>
         </div>
         <Button asChild>

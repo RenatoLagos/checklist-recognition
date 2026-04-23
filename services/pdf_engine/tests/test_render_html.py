@@ -1,0 +1,146 @@
+"""HTML-string tests for ``render_html`` — no WeasyPrint involvement.
+
+These tests assert on the rendered HTML (substring checks) rather than
+the eventual PDF bytes so they stay fast and deterministic. Covers spec
+`pdf-content-a` (required regions) and `pdf-content-b` (blank
+placeholders) at the template level.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+from daymark_pdf_engine.context import RenderItem, build_context
+from daymark_pdf_engine.render import render_html
+
+
+def _ctx(**overrides: object) -> dict[str, object]:
+    base: dict[str, object] = {
+        "template_title": "Hábitos Diarios",
+        "template_subtitle": "Rutina mañanera",
+        "template_language": "es",
+        "paper_size": "A4",
+        "items": [
+            RenderItem(type="checkbox", label="Agua 2L", position_index=0),
+            RenderItem(type="text", label="Reflexión", position_index=1),
+            RenderItem(type="number", label="Pasos", position_index=2),
+        ],
+        "challenge_day": 7,
+        "challenge_total": 30,
+        "iso_date": date(2026, 4, 23),
+        "display_date": "23 de abril de 2026",
+    }
+    base.update(overrides)
+    return build_context(**base)  # type: ignore[arg-type]
+
+
+def test_render_html_contains_title_and_subtitle() -> None:
+    """Spec pdf-content-a requirement 1 + 2."""
+
+    html = render_html(_ctx())
+    assert "Hábitos Diarios" in html
+    assert "Rutina mañanera" in html
+
+
+def test_render_html_contains_day_of_total_spanish() -> None:
+    """Spec pdf-content-a requirement 3 — 'Día 7 de 30'."""
+
+    html = render_html(_ctx())
+    assert "Día 7 de 30" in html
+
+
+def test_render_html_contains_day_of_total_english() -> None:
+    """English template renders 'Day 7 of 30'."""
+
+    html = render_html(_ctx(template_language="en"))
+    assert "Day 7 of 30" in html
+
+
+def test_render_html_contains_iso_and_display_date() -> None:
+    """Spec pdf-content-a requirement 4 — both dates present."""
+
+    html = render_html(_ctx())
+    assert "2026-04-23" in html
+    assert "23 de abril de 2026" in html
+
+
+def test_render_html_has_per_type_placeholders() -> None:
+    """Spec pdf-content-a requirement 5 + pdf-content-b type placeholders."""
+
+    html = render_html(_ctx())
+    # Each item row carries its type class — drives the CSS placeholder.
+    assert 'class="item item--checkbox"' in html
+    assert 'class="item item--text"' in html
+    assert 'class="item item--number"' in html
+    # And the placeholder ``<span>`` itself is type-tagged.
+    assert "placeholder checkbox" in html
+    assert "placeholder underline" in html
+    assert "placeholder number-box" in html
+
+
+def test_render_html_contains_qr_placeholder() -> None:
+    """Spec pdf-content-b — reserved QR rectangle is present even in M5."""
+
+    html = render_html(_ctx())
+    assert 'class="qr-placeholder"' in html
+
+
+def test_render_html_contains_footer_brand() -> None:
+    """Spec pdf-content-a requirement 7 — minimal Daymark footer."""
+
+    html = render_html(_ctx())
+    assert "Daymark" in html
+
+
+def test_render_html_injects_css_into_style_block() -> None:
+    """Packaged CSS is embedded so WeasyPrint sees it without link resolution."""
+
+    html = render_html(_ctx())
+    assert "<style>" in html
+    # A sentinel rule from page.css — if the ``|safe`` injection breaks,
+    # this assertion fires before the PDF ever diverges.
+    assert ".qr-placeholder" in html
+
+
+def test_render_html_emits_letter_page_rule_for_letter_paper() -> None:
+    """Letter-sized templates get the inline ``@page size: Letter`` override."""
+
+    html = render_html(_ctx(paper_size="Letter"))
+    assert "size: Letter" in html
+
+
+def test_render_html_no_letter_override_for_a4() -> None:
+    """A4 is the default from page.css — no inline override emitted."""
+
+    html = render_html(_ctx(paper_size="A4"))
+    assert "size: Letter" not in html
+
+
+def test_render_html_escapes_untrusted_title() -> None:
+    """Autoescape is on — HTML in the title is escaped, not injected."""
+
+    html = render_html(_ctx(template_title="<script>alert(1)</script>"))
+    assert "<script>alert(1)</script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_render_html_unknown_lang_renders_spanish() -> None:
+    """ADR-028 end-to-end — unknown language picks the es dict."""
+
+    html = render_html(_ctx(template_language="fr"))
+    assert "Día 7 de 30" in html
+    # And ``<html lang="...">`` reflects the resolved fallback.
+    assert 'lang="es"' in html
+
+
+def test_render_html_preserves_item_order() -> None:
+    """Renderer iterates ``items`` in caller order — no re-sorting."""
+
+    items = [
+        RenderItem(type="number", label="BBBB", position_index=1),
+        RenderItem(type="checkbox", label="AAAA", position_index=0),
+    ]
+    html = render_html(_ctx(items=items))
+    # Find positions of the labels in the HTML — ``BBBB`` should appear
+    # before ``AAAA`` because the caller's order is preserved verbatim.
+    assert html.index("BBBB") < html.index("AAAA")

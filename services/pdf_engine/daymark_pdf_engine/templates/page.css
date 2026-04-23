@@ -1,0 +1,140 @@
+/* Daymark printable page stylesheet (M5).
+ *
+ * Loaded as a package resource by ``render.py`` and injected into the
+ * Jinja template via the ``css`` context variable. A Letter-specific
+ * ``@page`` block is emitted inline by the template when needed, so the
+ * default here is A4.
+ *
+ * Units are mm / in on purpose — print layout, not screen layout.
+ */
+
+@page {
+  size: A4;
+  margin: 18mm 16mm;
+}
+
+body {
+  font-family: "Liberation Sans", "DejaVu Sans", sans-serif;
+  font-size: 10pt;
+  color: #111;
+  margin: 0;
+}
+
+/* ---- Header ---- */
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8mm;
+}
+
+.title-block h1 {
+  font-size: 18pt;
+  margin: 0;
+}
+
+.subtitle {
+  color: #555;
+  font-size: 11pt;
+  margin: 2mm 0 0;
+}
+
+/* QR placeholder — fixed-size dotted rectangle in the top-right corner.
+ * M5 only reserves the space; M6 replaces it with the real QR image. */
+.qr-placeholder {
+  width: 30mm;
+  height: 30mm;
+  border: 1.5px dotted #666;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  font-size: 8pt;
+  color: #666;
+  box-sizing: border-box;
+  padding: 1mm;
+}
+
+/* ---- Meta block (day-of-total + dates) ---- */
+
+.meta {
+  margin: 6mm 0;
+  font-size: 11pt;
+}
+
+.day-of-total {
+  font-weight: 600;
+  font-size: 14pt;
+  margin: 0 0 2mm;
+}
+
+.dates {
+  color: #333;
+  margin: 0;
+}
+
+/* ---- Items ---- */
+
+.items {
+  overflow: hidden; /* defensive guard — v1 does not paginate */
+}
+
+.items h2 {
+  font-size: 12pt;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #444;
+  margin: 0 0 3mm;
+}
+
+.items ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 4mm;
+  padding: 2mm 0;
+  border-bottom: 0.3pt dashed #ccc;
+}
+
+.item-label {
+  flex: 1;
+}
+
+/* Type-specific blank placeholders. Each ``placeholder`` span sits to
+ * the right of the label in the item row. */
+.placeholder.checkbox {
+  display: inline-block;
+  width: 4.5mm;
+  height: 4.5mm;
+  border: 1px solid #111;
+  box-sizing: border-box;
+}
+
+.placeholder.underline {
+  display: inline-block;
+  width: 60mm;
+  height: 1em;
+  border-bottom: 0.5pt solid #333;
+}
+
+.placeholder.number-box {
+  display: inline-block;
+  width: 18mm;
+  height: 6mm;
+  border: 0.6pt solid #333;
+  box-sizing: border-box;
+}
+
+/* ---- Footer ---- */
+
+.brand {
+  margin-top: 10mm;
+  text-align: center;
+  color: #888;
+  font-size: 8pt;
+}

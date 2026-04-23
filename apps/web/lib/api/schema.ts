@@ -727,6 +727,120 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/pages/{page_id}/render": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Render the page to a PDF on disk (idempotent)
+         * @description Render ``page_id`` to ``{PDF_ROOT}/{page_id}.pdf`` and update the row.
+         *
+         *     Invariants enforced here:
+         *
+         *     1. **User-scoping.** The page is resolved through
+         *        :func:`page_scoped_select` so cross-user / unknown ``page_id``
+         *        returns 404 (spec cross-user-guardrails-a).
+         *     2. **Idempotent overwrite.** Re-posting on an already-rendered
+         *        page overwrites the file atomically (ADR-027: temp-then-rename
+         *        inside ``render_page_to_path``) and bumps ``rendered_at``. The
+         *        wire response is always 200, never 409 — idempotent writes are
+         *        the whole point of the render endpoint (spec
+         *        api-render-endpoint-a, ``Idempotent overwrite on re-render``).
+         *     3. **Never-orphan.** If the renderer raises, the pdf_engine's
+         *        ``io.py`` unlinks its temp file before re-raising. We then
+         *        surface ``RenderError`` (500) without touching ``pdf_file_path``
+         *        or ``rendered_at`` (spec file-lifecycle-b). If the DB commit
+         *        after the write fails, we best-effort unlink the final file
+         *        before re-raising — the row stays consistent with disk.
+         *     4. **Template-current rendering.** Per ADR-025 the pinned
+         *        ``template_version`` does NOT mutate on re-render, but the items
+         *        fed to the template come from the current live
+         *        :class:`TemplateItem` rows (filtered by ``is_active=True`` and
+         *        sorted by ``position_index``). This is the "render from
+         *        current" debt flagged in the design — acceptable for v1, will
+         *        be revisited when template snapshots ship.
+         *
+         *     Parameters:
+         *         page_id: UUIDv7 of the page to render.
+         *         current_user: Auth-resolved :class:`User`.
+         *         session: Request-scoped :class:`AsyncSession`; committed on
+         *             success.
+         *
+         *     Returns:
+         *         The updated :class:`PageInstanceRead` with ``pdf_file_path``
+         *         and ``rendered_at`` both non-null.
+         *
+         *     Raises:
+         *         NotFoundError: 404 when the page or its template is missing /
+         *             owned by another user.
+         *         RenderError: 500 when the renderer itself fails OR the post-
+         *             write DB commit fails. The file on disk is cleaned up
+         *             before the exception bubbles out (never-orphan).
+         */
+        post: operations["render_page_api_v1_pages__page_id__render_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pages/{page_id}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream the rendered PDF inline (user-scoped)
+         * @description Stream ``{PDF_ROOT}/{page_id}.pdf`` back to the caller.
+         *
+         *     Contract:
+         *
+         *     * The SQL lookup goes through :func:`page_scoped_select` — cross-
+         *       user / unknown page returns 404 (spec
+         *       cross-user-guardrails-a).
+         *     * The filesystem path is always computed server-side as
+         *       ``PDF_ROOT / f"{page_id}.pdf"``; the DB column ``pdf_file_path``
+         *       is used ONLY as a boolean-flavored "has a PDF been rendered?"
+         *       signal (ADR-026 / spec path-traversal-safety-b).
+         *     * ``resolve()`` descendant check ensures a tampered
+         *       ``pdf_file_path`` cannot coerce the handler into reading outside
+         *       ``PDF_ROOT`` (spec path-traversal-safety-a).
+         *     * ``Content-Disposition`` is explicitly set to ``inline`` so
+         *       browsers preview the PDF in-tab instead of forcing an attachment
+         *       download (ADR-029). Starlette's :class:`FileResponse` defaults to
+         *       ``attachment`` when ``filename=`` is passed, so the header is
+         *       set by hand here.
+         *
+         *     Parameters:
+         *         page_id: UUIDv7 of the page whose PDF to stream.
+         *         current_user: Auth-resolved :class:`User`.
+         *         session: Request-scoped :class:`AsyncSession`.
+         *
+         *     Returns:
+         *         A :class:`FileResponse` streaming ``application/pdf`` bytes
+         *         with ``Content-Disposition: inline``.
+         *
+         *     Raises:
+         *         NotFoundError: 404 when the page is missing / cross-user,
+         *             when the page has never been rendered (``pdf_file_path IS
+         *             NULL``), or when the file is gone from disk.
+         */
+        get: operations["download_page_pdf_api_v1_pages__page_id__pdf_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pages/{page_id}/items/{template_item_id}": {
         parameters: {
             query?: never;
@@ -1158,10 +1272,14 @@ export interface components {
          *             (denormalized from ``challenge.total_days``).
          *         iso_date: ISO-formatted machine-indexable date.
          *         display_date: Verbatim rendered date string.
-         *         pdf_file_path: Path to the rendered PDF; always null on M4
-         *             (proposal NG1 — no renderer yet).
+         *         pdf_file_path: Path to the rendered PDF; null until the M5
+         *             renderer populates it via ``POST /pages/{id}/render``.
          *         qr_payload: JSONB blob encoded into the page's QR code; always
          *             null on M4 (proposal NG2 — no QR encoder yet).
+         *         rendered_at: Timestamp of the most recent successful render.
+         *             Null on fresh rows (never rendered); bumped on every
+         *             successful ``POST /pages/{id}/render`` call. See ADR-025
+         *             for re-render semantics.
          *         item_results: Eager-loaded list of :class:`ItemResultRead`
          *             rows. Ordered by underlying
          *             :class:`TemplateItem.position_index` ASC at the handler
@@ -1204,6 +1322,8 @@ export interface components {
             qr_payload?: {
                 [key: string]: unknown;
             } | null;
+            /** Rendered At */
+            rendered_at?: string | null;
             /** Item Results */
             item_results?: components["schemas"]["ItemResultRead"][];
             /**
@@ -2194,6 +2314,66 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    render_page_api_v1_pages__page_id__render_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                page_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageInstanceRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_page_pdf_api_v1_pages__page_id__pdf_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                page_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

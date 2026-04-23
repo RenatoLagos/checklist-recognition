@@ -56,7 +56,7 @@ export {
 export { usePages, usePage } from './usePages';
 export type { PageInstanceRead } from './usePages';
 
-export { useCreatePage, useDeletePage } from './usePageMutations';
+export { useCreatePage, useDeletePage, useRenderPage } from './usePageMutations';
 
 export { useUpsertItemResult } from './useItemResults';
 export type { UpsertItemResultVariables } from './useItemResults';

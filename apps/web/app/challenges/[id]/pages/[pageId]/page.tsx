@@ -28,6 +28,7 @@ import { AlertCircle } from 'lucide-react';
 
 import { DeletePageButton } from '@/components/pages/DeletePageButton';
 import { PageItemRow } from '@/components/pages/PageItemRow';
+import { PageRenderButton } from '@/components/pages/PageRenderButton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -210,6 +211,9 @@ export default function PageDetailPage() {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {/* PDF render/download — kept distinct from Delete (danger zone)
+              per tasks 4.4 guidance: render lives with header actions. */}
+          <PageRenderButton page={page} challengeId={challengeId} />
           <Button asChild variant="outline">
             <Link
               href={`/challenges/${challengeId}/pages`}

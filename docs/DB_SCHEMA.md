@@ -369,13 +369,21 @@ table adopts `TimestampMixin`, its migration MUST add an analogous
   monotonicity.
 - **`page_instances.template_version`** — a **snapshot**, written once
   at render time, and treated by the application as **immutable after
-  INSERT**. It must never be mutated post-insert: archived pages stay
-  byte-for-byte reproducible from the tuple
-  `(template_id, template_version, qr_payload)`. Any code path that
+  INSERT**. It must never be mutated post-insert. Any code path that
   needs to "fix" an historical page must instead render a new page and
   insert a new row, and (per design) write to `audit_logs` explaining
   why. The DB does not enforce immutability here — it's a contract
   upheld by the domain layer.
+
+  **Reproducibility caveat (M5 honesty update)**: pages render from the
+  **current** `template_items` at render time. The `template_version`
+  column pins the template's version-at-creation as a label, but true
+  byte-for-byte reproducibility of a historical PDF would require a
+  `template_items` version history (snapshot of every item row as it
+  existed at render time). That history is **deferred debt** — post-v1
+  schema work. Until it lands, re-rendering an old page after the
+  template has been edited **will** produce different output, even
+  though `template_version` is unchanged.
 
 ---
 

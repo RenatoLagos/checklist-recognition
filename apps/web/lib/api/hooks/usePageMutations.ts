@@ -1,7 +1,8 @@
 // Mutations on the PageInstance resource (D10 — dual-invalidation pattern).
 //
-//   - useCreatePage(challengeId)  → POST   /api/v1/challenges/{challenge_id}/pages
-//   - useDeletePage(pageId)       → DELETE /api/v1/pages/{page_id}
+//   - useCreatePage(challengeId)            → POST   /api/v1/challenges/{challenge_id}/pages
+//   - useDeletePage(pageId)                 → DELETE /api/v1/pages/{page_id}
+//   - useRenderPage(pageId, challengeId)    → POST   /api/v1/pages/{page_id}/render   (M5)
 //
 // Conventions (D8, D9, D10, ADR-019):
 //   - Body + response types come from the generated schema so any server
@@ -19,6 +20,14 @@
 // truthy until every cache has settled — no intermediate render with stale
 // data.
 //
+// D12 exception (M5 render — ADAPTED D10):
+//   useRenderPage invalidates ONLY `keys.pages.detail(pageId)` +
+//   `keys.pages.list(challengeId)`. It deliberately DROPS
+//   `keys.challenges.list()` + `keys.challenges.detail()` because a render
+//   does NOT touch the challenge's progress counts — it only flips a
+//   page's `pdf_file_path` + `rendered_at`. Invalidating the challenges
+//   master list on every render would cause needless sibling-list churn.
+//
 // Error handling follows the M3 precedent:
 //   - 409 on create (duplicate challenge_day, from the unique constraint in
 //     migration 0002) surfaces verbatim via `normalizeApiError` and we do
@@ -27,6 +36,8 @@
 //     path; no cache mutation.
 //   - 404 on delete (missing or cross-user page) also falls through; the
 //     user stays on the page.
+//   - 500 on render (renderer crash) falls through; never-orphan invariant
+//     is enforced server-side so no cache mutation is needed.
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -82,6 +93,54 @@ export function useCreatePage(challengeId: string) {
     onError: (error) => {
       // 409 (duplicate day) and 422 (day > total_days) both land here. No
       // cache mutation — the server row hasn't changed.
+      toast.error(error.message);
+    },
+  });
+}
+
+/**
+ * POST /api/v1/pages/{page_id}/render. Returns 200 with a refreshed
+ * `PageInstanceRead` (with `pdf_file_path` + `rendered_at` set) on
+ * success, 404 on missing / cross-user page, 500 on renderer failure.
+ *
+ * Idempotent: re-render overwrites the prior file atomically server-side
+ * (temp-then-rename; never-orphan invariant enforced by the handler).
+ *
+ * `challengeId` is required for the D12 invalidation pattern — see the
+ * module header for the rationale on why we skip `keys.challenges.*`
+ * here.
+ */
+export function useRenderPage(pageId: string, challengeId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation<PageInstanceRead, Error, void>({
+    mutationFn: async () => {
+      const { data, error } = await api.POST(
+        '/api/v1/pages/{page_id}/render',
+        { params: { path: { page_id: pageId } } },
+      );
+      if (error || !data) {
+        throw new Error(normalizeApiError(error));
+      }
+      return data;
+    },
+    onSuccess: async () => {
+      toast.success('PDF generated');
+      // D12: page-local invalidation only. Render does NOT change
+      // challenge progress counts, so `keys.challenges.*` is deliberately
+      // omitted (adapted D10).
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: keys.pages.detail(pageId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: keys.pages.list(challengeId),
+        }),
+      ]);
+    },
+    onError: (error) => {
+      // 404 (missing / cross-user) and 500 (renderer crash) both land
+      // here. No cache mutation — the server row hasn't moved.
       toast.error(error.message);
     },
   });

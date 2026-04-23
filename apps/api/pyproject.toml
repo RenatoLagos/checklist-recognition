@@ -21,6 +21,11 @@ dependencies = [
     "asyncpg>=0.29.0,<1.0.0",
     "alembic>=1.13.0,<2.0.0",
     "uuid-utils>=0.9.0,<1.0.0",
+    # Monorepo sibling: PDF renderer. Resolved via `[tool.uv.sources]` below as
+    # an editable path dep so renderer code changes reflect without a rebuild
+    # on dev machines. See ADR-024 (M5 design): renderer lives in
+    # `services/pdf_engine` for testability + future M7 reuse.
+    "daymark-pdf-engine",
 ]
 
 [project.optional-dependencies]
@@ -39,6 +44,22 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["daymark_api"]
+
+# uv-native source override. `daymark-pdf-engine` is declared as a plain dep
+# above; this table tells uv to resolve it from a local path instead of PyPI.
+# `editable = true` means the install drops a `.pth` file pointing at the
+# source tree rather than building a wheel — so changes to the renderer's
+# source reflect in the API venv without a reinstall on dev hosts. In the
+# Docker build, this resolves at image build time because the build context
+# is the repo root and `services/pdf_engine` is COPY'd into /app before
+# `uv pip install` runs (see infra/docker/api.Dockerfile).
+[tool.uv.sources]
+# Path is relative to THIS pyproject.toml's location at build/install time.
+# In the Docker image (where `uv pip install` actually runs), pyproject lives
+# at `/app/pyproject.toml` and the renderer is COPY'd to `/app/services/pdf_engine`,
+# so `./services/pdf_engine` resolves correctly. Host-side `uv sync` isn't the
+# supported dev loop (tests run inside the container via `make test-api`).
+daymark-pdf-engine = { path = "./services/pdf_engine", editable = true }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

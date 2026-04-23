@@ -150,13 +150,17 @@ async def test_item_results_exactly_one_value_check_present(
 
 
 @pytest.mark.asyncio
-async def test_alembic_head_is_0002(async_engine: AsyncEngine) -> None:
-    """The migrated test DB's Alembic head MUST be the 0002 revision.
+async def test_alembic_head_is_at_or_above_0002(async_engine: AsyncEngine) -> None:
+    """The migrated test DB's Alembic head MUST be 0002 OR LATER.
 
     Guards against someone forgetting to rerun migrations after adding
     0002 — if the test DB is still at 0001 the other assertions here
     would fail, but the specific error would be confusing. This one
-    fails with a clear "head is X, expected 0002_..." message instead.
+    fails with a clear "head is X, expected 0002-or-later" message.
+
+    The set expands as new migrations land. Because Alembic revisions
+    are a linear chain in this project, any post-0002 head implies
+    0002 was applied on the way there (0003 depends on 0002, etc.).
     """
 
     async with async_engine.connect() as conn:
@@ -165,7 +169,11 @@ async def test_alembic_head_is_0002(async_engine: AsyncEngine) -> None:
         )
         version = result.scalar_one_or_none()
 
-    assert version == "0002_page_instance_relaxations", (
-        f"Alembic head is {version!r}; expected "
-        "'0002_page_instance_relaxations'. Did you forget to apply 0002?"
+    valid_heads_at_or_above_0002 = {
+        "0002_page_instance_relaxations",
+        "0003_page_instance_rendered_at",
+    }
+    assert version in valid_heads_at_or_above_0002, (
+        f"Alembic head is {version!r}; expected one of "
+        f"{sorted(valid_heads_at_or_above_0002)!r}. Did you forget to apply 0002+?"
     )

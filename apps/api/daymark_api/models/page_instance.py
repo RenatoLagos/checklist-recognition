@@ -28,10 +28,10 @@ scans attach to it, item_results attach to it, and nothing else mutates.
 from __future__ import annotations
 
 import uuid
-from datetime import date as date_type
+from datetime import date as date_type, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Date, ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy import Date, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PgUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -68,6 +68,9 @@ class PageInstance(Base, UUIDPrimaryKey, CreatedAtMixin):
         qr_payload: JSONB blob that the page's QR code encodes;
             the scan pipeline reads it back to identify the page.
         pdf_file_path: Where the rendered PDF lives.
+        rendered_at: Timestamp of the most recent successful render. NULL
+            on fresh rows; bumped to ``now()`` on every render (including
+            re-renders). See ADR-025 for re-render semantics.
     """
 
     __tablename__ = "page_instances"
@@ -106,6 +109,15 @@ class PageInstance(Base, UUIDPrimaryKey, CreatedAtMixin):
     # renderer in a later step of the same request.
     qr_payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     pdf_file_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    # M5 (migration 0003): timestamp of the most recent successful render.
+    # NULL means "never rendered" (fresh M4 row, not yet sent through the
+    # render pipeline). Bumped to ``now()`` on every successful render —
+    # including re-renders — so ``template_version`` stays pinned (ADR-025)
+    # while ``rendered_at`` tracks the actual output freshness.
+    rendered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
 
     template: Mapped["Template"] = relationship(
         "Template",

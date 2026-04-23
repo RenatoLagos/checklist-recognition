@@ -1,5 +1,5 @@
 [project]
-name = "daymark-pdf_engine"
+name = "daymark-pdf-engine"
 version = "0.0.0"
 description = "Daymark PDF engine — renders printable habit tracker PDFs with embedded QR fiducials."
 requires-python = ">=3.12,<3.13"

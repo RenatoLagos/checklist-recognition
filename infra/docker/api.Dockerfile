@@ -68,6 +68,14 @@ RUN uv venv /opt/venv
 # hatchling builds a wheel from it.)
 COPY apps/api/daymark_api /app/daymark_api
 
+# Monorepo sibling: the PDF renderer is a uv workspace path dep
+# (see apps/api/pyproject.toml → [tool.uv.sources].daymark-pdf-engine).
+# It MUST land on disk BEFORE `uv pip install .[dev]` so the editable
+# install can point at a real directory. The path in pyproject.toml
+# (`./services/pdf_engine`) resolves relative to /app/pyproject.toml,
+# so the renderer must live at /app/services/pdf_engine.
+COPY services/pdf_engine /app/services/pdf_engine
+
 # Install the project + its runtime deps AND the dev extras (pytest,
 # pytest-asyncio, httpx, asgi-lifespan, ruff, mypy) so `make test-api`
 # can exec pytest inside this container. The image is local/dev-only;
@@ -114,6 +122,12 @@ COPY --from=builder /opt/venv /opt/venv
 # Application source (installed into the venv, but also kept on disk so stack
 # traces and uvicorn --reload work if someone wants to poke at the container).
 COPY --from=builder /app/daymark_api /app/daymark_api
+
+# Monorepo sibling kept on disk for the runtime. The editable install of
+# `daymark-pdf-engine` dropped a `.pth` pointer into /opt/venv/lib/... during
+# the builder stage; that pointer references /app/services/pdf_engine on
+# disk, so Python needs the source tree here at runtime too or imports fail.
+COPY --from=builder /app/services /app/services
 
 # Alembic assets. The builder doesn't need these (hatchling builds a wheel
 # from `daymark_api/` alone; alembic is pulled in as a runtime dep by

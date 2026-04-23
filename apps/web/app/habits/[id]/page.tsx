@@ -18,6 +18,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { useEffect } from 'react';
 import { AlertCircle } from 'lucide-react';
 
 import { DeleteTemplateButton } from '@/components/templates/DeleteTemplateButton';
@@ -56,6 +57,14 @@ export default function TemplateDetailPage() {
   const id = toId(params?.id);
   const { data, isPending, isError, error, refetch, isFetching } =
     useTemplate(id);
+
+  // Update document.title once data arrives so the browser tab reflects the
+  // actual template name. The segment layout provides the SSR fallback.
+  useEffect(() => {
+    if (data?.title) {
+      document.title = `${data.title} · Daymark`;
+    }
+  }, [data?.title]);
 
   if (isPending) {
     return <DetailSkeleton />;

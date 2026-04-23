@@ -139,13 +139,15 @@ export function TemplateItemRow({
   return (
     <div className="rounded-lg border bg-card p-4">
       <div className="flex gap-3">
-        {/* Reorder controls */}
+        {/* Reorder controls — include the row's label in aria-label so screen
+            reader users know WHICH item they're about to move, not just the
+            generic direction. */}
         <div className="flex flex-col items-center gap-1 pt-1">
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            aria-label="Move up"
+            aria-label={`Move "${item.label}" up`}
             onClick={onMoveUp}
             disabled={!canMoveUp || reordering}
           >
@@ -155,7 +157,7 @@ export function TemplateItemRow({
             type="button"
             variant="ghost"
             size="icon"
-            aria-label="Move down"
+            aria-label={`Move "${item.label}" down`}
             onClick={onMoveDown}
             disabled={!canMoveDown || reordering}
           >

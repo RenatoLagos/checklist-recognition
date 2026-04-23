@@ -19,6 +19,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { useEffect } from 'react';
 import { AlertCircle } from 'lucide-react';
 
 import { ChallengeMetadataForm } from '@/components/challenges/ChallengeMetadataForm';
@@ -59,6 +60,14 @@ export default function ChallengeDetailPage() {
   const id = toId(params?.id);
   const { data, isPending, isError, error, refetch, isFetching } =
     useChallenge(id);
+
+  // Update document.title once data arrives so the browser tab reflects the
+  // actual challenge name. The segment layout provides the SSR fallback.
+  useEffect(() => {
+    if (data?.name) {
+      document.title = `${data.name} · Daymark`;
+    }
+  }, [data?.name]);
 
   if (isPending) {
     return <DetailSkeleton />;

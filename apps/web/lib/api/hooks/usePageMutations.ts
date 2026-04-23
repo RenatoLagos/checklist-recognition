@@ -1,0 +1,128 @@
+// Mutations on the PageInstance resource (D10 — dual-invalidation pattern).
+//
+//   - useCreatePage(challengeId)  → POST   /api/v1/challenges/{challenge_id}/pages
+//   - useDeletePage(pageId)       → DELETE /api/v1/pages/{page_id}
+//
+// Conventions (D8, D9, D10, ADR-019):
+//   - Body + response types come from the generated schema so any server
+//     contract change breaks the call site at compile time.
+//   - sonner toast on success / error, with error coerced via
+//     `normalizeApiError(err)`.
+//
+// Invalidation (D10 — THREE keys on mutations that touch a challenge's
+// derived counts):
+//   - keys.pages.list(challengeId)   — the scoped pages list rows
+//   - keys.challenges.detail(cid)    — progress badge / page count on detail
+//   - keys.challenges.list()         — master list summary (N/total_days)
+//
+// `Promise.all` across all three so the mutation's pending state stays
+// truthy until every cache has settled — no intermediate render with stale
+// data.
+//
+// Error handling follows the M3 precedent:
+//   - 409 on create (duplicate challenge_day, from the unique constraint in
+//     migration 0002) surfaces verbatim via `normalizeApiError` and we do
+//     NOT invalidate — the existing row hasn't changed.
+//   - 422 on `challenge_day > challenge.total_days` falls through the same
+//     path; no cache mutation.
+//   - 404 on delete (missing or cross-user page) also falls through; the
+//     user stays on the page.
+
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+
+import { api } from '@/lib/api/client';
+import { normalizeApiError } from '@/lib/api/errors';
+import { keys } from '@/lib/api/queryKeys';
+import type { components } from '@/lib/api/schema';
+
+type PageInstanceCreateBody = components['schemas']['PageInstanceCreate'];
+type PageInstanceRead = components['schemas']['PageInstanceRead'];
+
+/**
+ * POST /api/v1/challenges/{challenge_id}/pages.
+ *
+ * The body MUST include `template_id` even though Phase 3 specs originally
+ * described it as server-derived. See Phase 2 deviation #349: the v1
+ * Challenge model has no `template_id` column, so the client pins the
+ * template at page-creation time. The router validates ownership and
+ * snapshots `template.version` into the page's `template_version`.
+ */
+export function useCreatePage(challengeId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation<PageInstanceRead, Error, PageInstanceCreateBody>({
+    mutationFn: async (payload) => {
+      const { data, error } = await api.POST(
+        '/api/v1/challenges/{challenge_id}/pages',
+        {
+          params: { path: { challenge_id: challengeId } },
+          body: payload,
+        },
+      );
+      if (error || !data) {
+        throw new Error(normalizeApiError(error));
+      }
+      return data;
+    },
+    onSuccess: async () => {
+      toast.success('Page created');
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: keys.pages.list(challengeId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: keys.challenges.detail(challengeId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: keys.challenges.list(),
+        }),
+      ]);
+    },
+    onError: (error) => {
+      // 409 (duplicate day) and 422 (day > total_days) both land here. No
+      // cache mutation — the server row hasn't changed.
+      toast.error(error.message);
+    },
+  });
+}
+
+/**
+ * DELETE /api/v1/pages/{page_id}. Returns 204 on success; 404 when the
+ * page is missing or not owned by the current user.
+ *
+ * `challengeId` is required so we can invalidate the parent challenge's
+ * caches in the same way `useCreatePage` does — deleting a page drops the
+ * challenge's page count / progress badge.
+ */
+export function useDeletePage(pageId: string, challengeId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation<void, Error, void>({
+    mutationFn: async () => {
+      const { error } = await api.DELETE('/api/v1/pages/{page_id}', {
+        params: { path: { page_id: pageId } },
+      });
+      if (error) {
+        throw new Error(normalizeApiError(error));
+      }
+    },
+    onSuccess: async () => {
+      toast.success('Page deleted');
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: keys.pages.list(challengeId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: keys.challenges.detail(challengeId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: keys.challenges.list(),
+        }),
+      ]);
+    },
+    onError: (error) => {
+      toast.error(error.message);
+    },
+  });
+}

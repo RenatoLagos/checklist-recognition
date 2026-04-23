@@ -51,3 +51,12 @@ export {
   useUpdateChallenge,
   useDeleteChallenge,
 } from './useChallengeMutations';
+
+// M4 — page-instances-and-runs.
+export { usePages, usePage } from './usePages';
+export type { PageInstanceRead } from './usePages';
+
+export { useCreatePage, useDeletePage } from './usePageMutations';
+
+export { useUpsertItemResult } from './useItemResults';
+export type { UpsertItemResultVariables } from './useItemResults';

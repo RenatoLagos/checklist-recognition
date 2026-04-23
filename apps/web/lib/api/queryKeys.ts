@@ -34,6 +34,22 @@ export const keys = {
     list: () => ['challenges'] as const,
     detail: (id: string) => ['challenges', id] as const,
   },
+
+  // M4 (page-instances-and-runs). Tuple literals with `as const` preserve
+  // structural typing so React Query's partial-prefix matching works:
+  // invalidating `['challenges']` cascades to every challenge's pages list.
+  //
+  // Dual-invalidation contract (D10): a page create/delete bumps the parent
+  // challenge's derived page count, so mutations MUST invalidate ALL THREE:
+  //   - keys.pages.list(challengeId)     — the scoped pages list
+  //   - keys.challenges.detail(cid)      — progress badge on challenge detail
+  //   - keys.challenges.list()           — master list may surface N/total_days
+  pages: {
+    all: () => ['pages'] as const,
+    list: (challengeId: string) =>
+      ['challenges', challengeId, 'pages'] as const,
+    detail: (pageId: string) => ['pages', pageId] as const,
+  },
 } as const;
 
 export type QueryKeys = typeof keys;

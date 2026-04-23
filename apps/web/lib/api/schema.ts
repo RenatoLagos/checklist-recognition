@@ -570,6 +570,237 @@ export interface paths {
         patch: operations["update_challenge_api_v1_challenges__challenge_id__patch"];
         trace?: never;
     };
+    "/api/v1/challenges/{challenge_id}/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List pages for a challenge (user-scoped)
+         * @description Return every page belonging to ``challenge_id`` for the current user.
+         *
+         *     Spec R1: ordered by ``challenge_day ASC`` with an ``id.desc()``
+         *     tiebreak so rows created in the same microsecond — or rows without
+         *     a ``challenge_day`` populated — keep a stable order. UUIDv7 ids
+         *     are time-ordered so the tiebreak is a sensible "newest-first"
+         *     proxy within a day.
+         *
+         *     Cross-user ``challenge_id`` returns 404 (not an empty 200) because
+         *     the challenge itself is not visible — spec R3 on cross-user
+         *     guardrails.
+         *
+         *     Parameters:
+         *         challenge_id: UUIDv7 of the parent challenge (path param).
+         *         current_user: Auth-resolved :class:`User`.
+         *         session: Request-scoped :class:`AsyncSession`.
+         *
+         *     Returns:
+         *         A list of :class:`PageInstanceRead` — empty when the challenge
+         *         has no pages yet. Each row carries its eager-loaded
+         *         ``item_results`` ordered by template item position.
+         */
+        get: operations["list_challenge_pages_api_v1_challenges__challenge_id__pages_get"];
+        put?: never;
+        /**
+         * Create a page for a challenge (lazy; snapshots template_version)
+         * @description Create a new :class:`PageInstance` for ``challenge_id``.
+         *
+         *     Behavior:
+         *
+         *     * Resolves the parent challenge via
+         *       :func:`_fetch_challenge_or_404` so a cross-user / missing
+         *       ``challenge_id`` returns 404 before any page-level work.
+         *     * Resolves the template via :func:`user_scoped_select` so a
+         *       cross-user / missing ``template_id`` in the body also returns
+         *       404. This is the moment the ``template_version`` snapshot is
+         *       taken — pinning ``template.version`` into the page's
+         *       ``template_version`` column per ADR-010.
+         *     * Validates ``payload.challenge_day <= challenge.total_days``; a
+         *       day beyond the challenge's length is a 422 (spec R2). Lower
+         *       bound ``>= 1`` is covered by the schema's ``ge=1``.
+         *     * Snapshots ``challenge.total_days`` into the page's
+         *       ``challenge_total`` column for rendering denormalization.
+         *     * Catches :class:`~sqlalchemy.exc.IntegrityError` from the unique
+         *       constraint ``uq_page_instances_challenge_day`` and maps it to
+         *       409 with a specific detail (so the frontend can surface "Page
+         *       already exists for this day" directly instead of the generic
+         *       "Database constraint violated" from the shared handler).
+         *
+         *     M4 rules per proposal NG1 / NG2: ``pdf_file_path`` and
+         *     ``qr_payload`` are NULL — the PDF renderer (M5) and QR encoder
+         *     (M6) haven't shipped yet.
+         *
+         *     Parameters:
+         *         challenge_id: UUIDv7 of the parent challenge (path param).
+         *         payload: Validated :class:`PageInstanceCreate` body.
+         *         current_user: Auth-resolved :class:`User`.
+         *         session: Request-scoped session; committed on success.
+         *
+         *     Returns:
+         *         The newly-inserted page as :class:`PageInstanceRead` with an
+         *         empty ``item_results`` list.
+         *
+         *     Raises:
+         *         NotFoundError: When the challenge or the template is not owned
+         *             by the current user.
+         *         HTTPException: 422 when ``challenge_day`` exceeds
+         *             ``challenge.total_days``.
+         *         ConflictError: 409 when a page for ``(challenge_id,
+         *             challenge_day)`` already exists.
+         */
+        post: operations["create_challenge_page_api_v1_challenges__challenge_id__pages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pages/{page_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a single page with its item_results
+         * @description Return the page identified by ``page_id`` with its item_results.
+         *
+         *     Cross-user access returns 404 — :func:`page_scoped_select` pins
+         *     the user filter via the ``challenges`` JOIN, so a row belonging
+         *     to another user is invisible.
+         *
+         *     ``item_results`` is eager-loaded via ``selectinload`` so the
+         *     response body carries the full array without a subsequent lazy
+         *     load. The order of the returned array follows the
+         *     :class:`TemplateItem.position_index` of each result's parent
+         *     item — M4 clients render cells in that order, matching the printed
+         *     page.
+         *
+         *     Parameters:
+         *         page_id: UUIDv7 of the page to fetch.
+         *         current_user: Auth-resolved :class:`User`.
+         *         session: Request-scoped session.
+         *
+         *     Returns:
+         *         :class:`PageInstanceRead` with eager-loaded ``item_results``.
+         *
+         *     Raises:
+         *         NotFoundError: When no page with that ID is reachable through
+         *             the current user's challenges.
+         */
+        get: operations["get_page_api_v1_pages__page_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Hard-delete a page (CASCADE wipes item_results)
+         * @description Hard-delete the page; its item_results are CASCADE-deleted.
+         *
+         *     Migration 0002 flipped the ``item_results.page_instance_id`` FK
+         *     from ``RESTRICT`` to ``CASCADE``, so a single DELETE against
+         *     ``page_instances`` transparently removes every child row in the
+         *     same round-trip. The ORM relationship on
+         *     :class:`PageInstance.item_results` carries ``cascade="all,
+         *     delete-orphan"`` + ``passive_deletes=True`` so in-memory sessions
+         *     mirror the DB cascade.
+         *
+         *     Cross-user access returns 404 (same existence-non-leak rule as
+         *     GET detail).
+         *
+         *     Parameters:
+         *         page_id: UUIDv7 of the page to delete.
+         *         current_user: Auth-resolved :class:`User`.
+         *         session: Request-scoped session; committed on success.
+         *
+         *     Returns:
+         *         Empty :class:`Response` with status 204.
+         *
+         *     Raises:
+         *         NotFoundError: When the page is not reachable through the
+         *             current user's challenges.
+         */
+        delete: operations["delete_page_api_v1_pages__page_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pages/{page_id}/items/{template_item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Upsert an item_result on a page (exactly-one-of value type)
+         * @description Insert or update the :class:`ItemResult` for a page and item.
+         *
+         *     Upsert semantics: lookup by ``UNIQUE(page_instance_id,
+         *     template_item_id)``; if a row exists it is UPDATED in place,
+         *     otherwise INSERTED. Either way returns 200 with the current row
+         *     shape (not 201 — the client cannot tell upsert vs update without
+         *     round-tripping state, and the M3 frontend pattern assumes 200 for
+         *     idempotent writes).
+         *
+         *     Validation chain (spec R3 / R4 / R5 from
+         *     ``spec/api-item-results``):
+         *
+         *     1. **Page ownership** — :func:`_fetch_page_or_404` resolves the
+         *        page through the ``challenges.user_id`` JOIN; cross-user / unknown
+         *        ``page_id`` returns 404.
+         *     2. **Template-item ownership** — the :class:`TemplateItem` is
+         *        loaded via :func:`user_scoped_select` on its parent
+         *        :class:`Template`. Cross-user / unknown ``template_item_id``
+         *        returns 404. Additionally the item's parent template MUST match
+         *        the page's ``template_id`` (otherwise the caller is mixing
+         *        templates across a page boundary) — mismatch returns 404.
+         *     3. **Exactly-one-of** is enforced by the schema's
+         *        :func:`~pydantic.model_validator` (spec R4). Zero-or-multiple
+         *        value fields → 422.
+         *     4. **Type match** — the payload's non-null value column MUST match
+         *        the target :class:`TemplateItem.type` (checkbox → value_bool,
+         *        text → value_text, number → value_number). Mismatch returns
+         *        422 with a descriptive detail per spec R3.
+         *     5. **Empty-string normalization** — for text items, an incoming
+         *        ``value_text == ""`` is normalized to NULL before the write.
+         *        This mirrors the "clear field" affordance the M3 editor uses.
+         *
+         *     ``source`` is always ``'manual'`` on M4 writes (proposal NG3 — no
+         *     CV/OCR path yet). ``scan_id`` stays NULL for the same reason.
+         *     ``corrected_manually`` stays False on insert — there's nothing to
+         *     correct yet; a future milestone that introduces scan-sourced
+         *     defaults will flip the flag when a user edits an auto-extracted
+         *     value.
+         *
+         *     Parameters:
+         *         page_id: UUIDv7 of the target page (path param).
+         *         template_item_id: UUIDv7 of the target item (path param).
+         *         payload: Validated :class:`ItemResultUpsertRequest` body.
+         *         current_user: Auth-resolved :class:`User`.
+         *         session: Request-scoped session; committed on success.
+         *
+         *     Returns:
+         *         The inserted or updated :class:`ItemResultRead`.
+         *
+         *     Raises:
+         *         NotFoundError: When the page or template_item is not reachable
+         *             by the current user, or when the template_item belongs to
+         *             a template different from the page's ``template_id``.
+         *         HTTPException: 422 when the payload's value column type does
+         *             not match the target item's ``type`` (spec R3).
+         */
+        put: operations["upsert_item_result_api_v1_pages__page_id__items__template_item_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -722,6 +953,112 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         /**
+         * ItemResultRead
+         * @description Response body for any endpoint that returns an item_result.
+         *
+         *     Inherits ``from_attributes=True`` via :class:`ReadModel` so the
+         *     handler passes an ORM instance directly to
+         *     ``ItemResultRead.model_validate(result)``.
+         *
+         *     Exactly one of ``value_bool`` / ``value_text`` / ``value_number``
+         *     is non-null per row (enforced at the DB by
+         *     ``ck_item_results_exactly_one_value`` and at the wire by
+         *     :class:`ItemResultUpsertRequest`). Clients that need type
+         *     dispatch can read ``template_item.type`` from the parent template
+         *     — this schema deliberately does NOT echo that field, because the
+         *     owning template_item carries it and denormalizing would invite
+         *     drift.
+         *
+         *     Attributes:
+         *         id: UUIDv7 primary key.
+         *         template_item_id: FK to the :class:`TemplateItem` whose cell
+         *             this result fills. The result's type (bool/text/number) is
+         *             implied by the target item's declared ``type``.
+         *         source: ``cv`` / ``ocr`` / ``manual``. Hardcoded to
+         *             ``'manual'`` on every M4 write (no CV/OCR path yet).
+         *         value_bool: Set when the target item's ``type`` is
+         *             ``'checkbox'``; null otherwise.
+         *         value_text: Set when the target item's ``type`` is ``'text'``;
+         *             null otherwise. Empty string inputs are normalized to NULL
+         *             by the router before the write lands.
+         *         value_number: Set when the target item's ``type`` is
+         *             ``'number'``; null otherwise.
+         *         created_at: Timezone-aware creation timestamp.
+         */
+        ItemResultRead: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Template Item Id
+             * Format: uuid
+             */
+            template_item_id: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "cv" | "ocr" | "manual";
+            /** Value Bool */
+            value_bool?: boolean | null;
+            /** Value Text */
+            value_text?: string | null;
+            /** Value Number */
+            value_number?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * ItemResultUpsertRequest
+         * @description Request body for ``PUT /api/v1/pages/{page_id}/items/{template_item_id}``.
+         *
+         *     Exactly one of the three ``value_*`` fields MUST be non-null — the
+         *     :func:`~pydantic.model_validator` below raises 422 otherwise.
+         *     ``source`` is NOT on the wire: the router hardcodes
+         *     ``source='manual'`` because M4 has no automated ingestion path
+         *     (proposal NG3). A client attempting to pass ``source`` in the body
+         *     triggers 422 via ``StrictModel.extra='forbid'``.
+         *
+         *     The exactly-one-of invariant is also enforced at the DB layer via
+         *     ``ck_item_results_exactly_one_value`` (ADR-021) — belt-and-
+         *     suspenders. The wire validator is the user-facing contract; the DB
+         *     CHECK is a last-line bypass guard that should never fire from an
+         *     API-driven write. If the CHECK DOES fire, the resulting
+         *     :class:`~sqlalchemy.exc.IntegrityError` surfaces as a generic 409
+         *     via :func:`~daymark_api.core.errors.integrity_error_handler` — it
+         *     means something bypassed the validator (raw SQL, a bad migration,
+         *     etc.) and the operator should investigate.
+         *
+         *     The router is additionally responsible for:
+         *
+         *     * Verifying the **type match** between the payload's value column
+         *       and the target :class:`TemplateItem.type` (e.g. a checkbox item
+         *       can only accept ``value_bool``); mismatch returns 422.
+         *     * Normalizing ``value_text == ""`` to NULL before the DB write per
+         *       spec R3.
+         *
+         *     Attributes:
+         *         value_bool: Set for checkbox items. Nullable.
+         *         value_text: Set for text items. Nullable. Empty string is
+         *             normalized to NULL at the router layer.
+         *         value_number: Set for number items. Nullable. Arbitrary-
+         *             precision :class:`~decimal.Decimal` to avoid float
+         *             surprises in future aggregations.
+         */
+        ItemResultUpsertRequest: {
+            /** Value Bool */
+            value_bool?: boolean | null;
+            /** Value Text */
+            value_text?: string | null;
+            /** Value Number */
+            value_number?: number | string | null;
+        };
+        /**
          * MeResponse
          * @description Wire shape of ``GET /api/v1/me``.
          *
@@ -743,6 +1080,132 @@ export interface components {
             email: string;
             /** Display Name */
             display_name: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * PageInstanceCreate
+         * @description Request body for ``POST /api/v1/challenges/{challenge_id}/pages``.
+         *
+         *     Server-controlled fields (``id``, ``challenge_id``,
+         *     ``template_version``, ``challenge_total``, ``pdf_file_path``,
+         *     ``qr_payload``, ``created_at``) are intentionally absent from this
+         *     schema. ``StrictModel`` turns any undeclared key in the payload
+         *     into a 422 — a client attempting to forge ``challenge_id`` (the
+         *     owner of the page) gets a clean validation error instead of
+         *     silently shadowing the path-derived parent.
+         *
+         *     Attributes:
+         *         template_id: UUIDv7 of the template whose layout this page
+         *             renders. Required because the v1
+         *             :class:`~daymark_api.models.challenge.Challenge` model has
+         *             no ``template_id`` column — the association is pinned at
+         *             page-creation time. The router validates that the template
+         *             is owned by the current user (cross-user template_id → 404).
+         *         challenge_day: 1-based day within the challenge. ``ge=1``
+         *             because day zero is always a client bug. Upper bound
+         *             (``<= challenge.total_days``) is enforced at the router
+         *             because it depends on per-challenge dynamic context that
+         *             no schema can access.
+         *         iso_date: ISO-formatted machine-indexable date (used by future
+         *             range queries; M5+ hot path).
+         *         display_date: Verbatim rendered date string ("Lunes 04 de
+         *             Abril") that appears on the printed page. Stored as-is so a
+         *             later locale change does not mutate archived pages.
+         */
+        PageInstanceCreate: {
+            /**
+             * Template Id
+             * Format: uuid
+             */
+            template_id: string;
+            /** Challenge Day */
+            challenge_day: number;
+            /**
+             * Iso Date
+             * Format: date
+             */
+            iso_date: string;
+            /** Display Date */
+            display_date: string;
+        };
+        /**
+         * PageInstanceRead
+         * @description Response body for every ``/api/v1/pages`` read handler.
+         *
+         *     ``user_id`` is intentionally absent — v1 is single-user and the
+         *     owner is implied by auth context; the test
+         *     :func:`test_openapi_no_endpoint_leaks_user_id` fails if any
+         *     request/response schema declares it.
+         *
+         *     Attributes:
+         *         id: UUIDv7 primary key.
+         *         challenge_id: FK to the parent challenge. Non-nullable at the
+         *             wire: M4 rejects standalone (challenge-less) pages per
+         *             proposal NG4, so the column is always populated on any
+         *             page reachable through this router.
+         *         template_id: FK to the rendered template. Snapshot — once the
+         *             page exists the ``template_id`` is pinned even if the user
+         *             later switches the challenge's working template.
+         *         template_version: ``template.version`` as of the page's create
+         *             call. Rendering is driven by the snapshot so archived
+         *             pages stay reproducible after the template evolves.
+         *         challenge_day: 1-based day index within the challenge.
+         *         challenge_total: Length of the challenge at render time
+         *             (denormalized from ``challenge.total_days``).
+         *         iso_date: ISO-formatted machine-indexable date.
+         *         display_date: Verbatim rendered date string.
+         *         pdf_file_path: Path to the rendered PDF; always null on M4
+         *             (proposal NG1 — no renderer yet).
+         *         qr_payload: JSONB blob encoded into the page's QR code; always
+         *             null on M4 (proposal NG2 — no QR encoder yet).
+         *         item_results: Eager-loaded list of :class:`ItemResultRead`
+         *             rows. Ordered by underlying
+         *             :class:`TemplateItem.position_index` ASC at the handler
+         *             layer so the cell order on the wire matches the
+         *             rendered page.
+         *         created_at: Timezone-aware creation timestamp.
+         */
+        PageInstanceRead: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Challenge Id
+             * Format: uuid
+             */
+            challenge_id: string;
+            /**
+             * Template Id
+             * Format: uuid
+             */
+            template_id: string;
+            /** Template Version */
+            template_version: number;
+            /** Challenge Day */
+            challenge_day: number;
+            /** Challenge Total */
+            challenge_total?: number | null;
+            /**
+             * Iso Date
+             * Format: date
+             */
+            iso_date: string;
+            /** Display Date */
+            display_date: string;
+            /** Pdf File Path */
+            pdf_file_path?: string | null;
+            /** Qr Payload */
+            qr_payload?: {
+                [key: string]: unknown;
+            } | null;
+            /** Item Results */
+            item_results?: components["schemas"]["ItemResultRead"][];
             /**
              * Created At
              * Format: date-time
@@ -1608,6 +2071,168 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChallengeRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_challenge_pages_api_v1_challenges__challenge_id__pages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageInstanceRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_challenge_page_api_v1_challenges__challenge_id__pages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageInstanceCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageInstanceRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_page_api_v1_pages__page_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                page_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageInstanceRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_page_api_v1_pages__page_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                page_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upsert_item_result_api_v1_pages__page_id__items__template_item_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                page_id: string;
+                template_item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemResultUpsertRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemResultRead"];
                 };
             };
             /** @description Validation Error */

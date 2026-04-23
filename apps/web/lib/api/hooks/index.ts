@@ -16,3 +16,8 @@
 
 export { useMe } from './useMe';
 export type { MeResponse } from './useMe';
+
+export { useTemplates } from './useTemplates';
+export type { TemplateRead } from './useTemplates';
+
+export { useCreateTemplate } from './useTemplateMutations';

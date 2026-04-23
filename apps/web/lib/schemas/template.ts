@@ -47,3 +47,35 @@ export const templateCreateSchema = z.object({
 });
 
 export type TemplateCreateInput = z.infer<typeof templateCreateSchema>;
+
+// Update schema — every field optional. Bounds match the create schema so
+// the user sees the same messages when editing. `subtitle` is kept nullable
+// because the server accepts `null` to clear the column; the form collapses
+// empty strings to `null` on submit.
+//
+// Important: we do NOT use `.default()` (Zod v4 + RHF resolver typing; see
+// note on templateCreateSchema above). Defaults are always provided in the
+// form's `defaultValues` built from the template prop.
+export const templateUpdateSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, 'Name is required')
+    .max(255, 'Name must be 255 characters or fewer')
+    .optional(),
+  title: z
+    .string()
+    .trim()
+    .min(1, 'Title is required')
+    .max(255, 'Title must be 255 characters or fewer')
+    .optional(),
+  subtitle: z
+    .string()
+    .trim()
+    .max(255, 'Subtitle must be 255 characters or fewer')
+    .optional(),
+  paper_size: z.enum(PAPER_SIZES).optional(),
+  language: z.enum(LANGUAGES).optional(),
+});
+
+export type TemplateUpdateInput = z.infer<typeof templateUpdateSchema>;

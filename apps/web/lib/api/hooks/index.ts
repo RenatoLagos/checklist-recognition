@@ -20,4 +20,23 @@ export type { MeResponse } from './useMe';
 export { useTemplates } from './useTemplates';
 export type { TemplateRead } from './useTemplates';
 
-export { useCreateTemplate } from './useTemplateMutations';
+export { useTemplate, ApiError } from './useTemplate';
+
+export {
+  useCreateTemplate,
+  useUpdateTemplate,
+  useDeleteTemplate,
+} from './useTemplateMutations';
+
+export {
+  useCreateTemplateItem,
+  useUpdateTemplateItem,
+  useDeleteTemplateItem,
+  useReorderTemplateItems,
+} from './useTemplateItems';
+export type {
+  TemplateItemRead,
+  TemplateItemCreateBody,
+  TemplateItemUpdateBody,
+  TemplateItemReorderBody,
+} from './useTemplateItems';

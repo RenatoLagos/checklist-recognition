@@ -71,3 +71,49 @@ export const challengeCreateSchema = z
   );
 
 export type ChallengeCreateInput = z.infer<typeof challengeCreateSchema>;
+
+// Update schema — every metadata field optional. Bounds mirror create so the
+// user sees consistent messages when editing. The `end_date >= start_date`
+// refine still holds when BOTH are supplied. Status is intentionally absent:
+// transitions go through the dedicated StatusTransitionButtons (see #286),
+// not the metadata form.
+//
+// Same `.default()` ban as the create schema: defaults live in the form's
+// `defaultValues` derived from the challenge prop.
+export const challengeUpdateSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, 'Name is required')
+      .max(255, 'Name must be 255 characters or fewer')
+      .optional(),
+    description: z
+      .string()
+      .trim()
+      .max(1024, 'Description must be 1024 characters or fewer')
+      .optional(),
+    total_days: z
+      .number({ message: 'Total days must be a number' })
+      .int('Total days must be a whole number')
+      .gt(0, 'Total days must be greater than 0')
+      .optional(),
+    start_date: z
+      .string()
+      .regex(isoDateRegex, 'Start date must be a valid date')
+      .optional(),
+    end_date: z
+      .string()
+      .regex(isoDateRegex, 'End date must be a valid date')
+      .optional(),
+  })
+  .refine(
+    (data) =>
+      !data.end_date || !data.start_date || data.end_date >= data.start_date,
+    {
+      path: ['end_date'],
+      message: 'End date must be on or after start date',
+    },
+  );
+
+export type ChallengeUpdateInput = z.infer<typeof challengeUpdateSchema>;

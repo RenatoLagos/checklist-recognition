@@ -44,4 +44,10 @@ export type {
 export { useChallenges } from './useChallenges';
 export type { ChallengeRead } from './useChallenges';
 
-export { useCreateChallenge } from './useChallengeMutations';
+export { useChallenge } from './useChallenge';
+
+export {
+  useCreateChallenge,
+  useUpdateChallenge,
+  useDeleteChallenge,
+} from './useChallengeMutations';

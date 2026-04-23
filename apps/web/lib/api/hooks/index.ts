@@ -40,3 +40,8 @@ export type {
   TemplateItemUpdateBody,
   TemplateItemReorderBody,
 } from './useTemplateItems';
+
+export { useChallenges } from './useChallenges';
+export type { ChallengeRead } from './useChallenges';
+
+export { useCreateChallenge } from './useChallengeMutations';

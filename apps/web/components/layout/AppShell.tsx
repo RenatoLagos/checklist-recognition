@@ -1,25 +1,43 @@
 // AppShell — the single top-level chrome the app renders on every route.
 //
-// Responsibilities (Phase 2 scope — purposefully minimal):
-//   - Provide a sticky top nav with the two canonical sections ("Habits" and
-//     "Challenges"). Rendering via next/link so navigation is client-side.
-//   - Wrap children in a <main> element with page padding + max-width. The
-//     individual pages decide their own inner grids; AppShell only owns
-//     chrome + spacing.
+// Responsibilities (through Phase 4):
+//   - Sticky top nav with the two canonical sections ("Habits" and
+//     "Challenges"), navigation via next/link (client-side transitions).
+//   - Active-link highlighting: the link whose segment prefixes the current
+//     URL gets emphasized so the user always knows where they are. Using
+//     `startsWith` (not strict equality) so /habits/[id] still highlights
+//     "Habits", /challenges/[id] still highlights "Challenges".
+//   - Wrap children in <main> with page padding + max-width. Inner grids are
+//     owned by the individual pages — AppShell is chrome + spacing only.
 //
-// Why a component, not a layout.tsx: some future flows (e.g. print preview,
-// auth/onboarding) will want to render WITHOUT the shell. Keeping the shell
-// as an opt-in component rather than a route segment layout keeps that door
-// open without refactoring the tree.
+// Why a component, not a layout.tsx: some future flows (print preview,
+// auth/onboarding) will want to render WITHOUT the shell. Keeping it an
+// opt-in component keeps that door open without route-segment surgery.
 //
-// Accessibility: the <nav> has an explicit aria-label and uses semantic
-// <ul>/<li> anchors. Active link highlighting is intentionally NOT done here
-// — Phase 6 adds it once we care.
+// Becomes a client component because `usePathname()` is a client hook. The
+// shell is already trivial so the extra client boundary has no perf cost.
+
+'use client';
 
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
 
+type NavLink = { href: string; label: string; match: string };
+
+const NAV_LINKS: NavLink[] = [
+  { href: '/habits', label: 'Habits', match: '/habits' },
+  { href: '/challenges', label: 'Challenges', match: '/challenges' },
+];
+
+function isActive(pathname: string | null, match: string): boolean {
+  if (!pathname) return false;
+  return pathname === match || pathname.startsWith(`${match}/`);
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+
   return (
     <div className="min-h-screen bg-background text-foreground">
       <header className="sticky top-0 z-40 border-b bg-background/80 backdrop-blur-sm">
@@ -32,22 +50,25 @@ export function AppShell({ children }: { children: ReactNode }) {
           </Link>
           <nav aria-label="Primary">
             <ul className="flex items-center gap-4 text-sm">
-              <li>
-                <Link
-                  href="/habits"
-                  className="rounded px-2 py-1 hover:bg-muted"
-                >
-                  Habits
-                </Link>
-              </li>
-              <li>
-                <Link
-                  href="/challenges"
-                  className="rounded px-2 py-1 hover:bg-muted"
-                >
-                  Challenges
-                </Link>
-              </li>
+              {NAV_LINKS.map((link) => {
+                const active = isActive(pathname, link.match);
+                return (
+                  <li key={link.href}>
+                    <Link
+                      href={link.href}
+                      aria-current={active ? 'page' : undefined}
+                      className={
+                        'rounded px-2 py-1 transition-colors ' +
+                        (active
+                          ? 'bg-muted font-medium text-foreground'
+                          : 'text-muted-foreground hover:bg-muted hover:text-foreground')
+                      }
+                    >
+                      {link.label}
+                    </Link>
+                  </li>
+                );
+              })}
             </ul>
           </nav>
         </div>

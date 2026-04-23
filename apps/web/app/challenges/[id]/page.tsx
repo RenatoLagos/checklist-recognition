@@ -152,6 +152,24 @@ export default function ChallengeDetailPage() {
 
       <Separator />
 
+      {/* M4 Phase 4: quick nav into the per-challenge pages list. Phase 5
+          polish will add a progress indicator (X of Y days instantiated). */}
+      <section className="flex items-center justify-between gap-2">
+        <div>
+          <h2 className="font-heading text-lg font-semibold tracking-tight">
+            Pages
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Instantiate a day to start tracking entries.
+          </p>
+        </div>
+        <Button asChild>
+          <Link href={`/challenges/${data.id}/pages`}>View pages</Link>
+        </Button>
+      </section>
+
+      <Separator />
+
       <section className="grid gap-4">
         <div>
           <h2 className="font-heading text-lg font-semibold tracking-tight">

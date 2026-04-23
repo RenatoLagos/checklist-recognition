@@ -58,8 +58,10 @@ down: ## Stop the stack and remove volumes.
 logs: ## Tail logs from every service.
 	$(COMPOSE) logs -f
 
-db-migrate: ## alembic upgrade head inside the api container.
+db-migrate: ## alembic upgrade head inside the api container, then restart api so the lifespan seed re-runs against the now-migrated schema.
 	$(COMPOSE) exec api alembic upgrade head
+	$(COMPOSE) restart api
+	$(COMPOSE) up -d --wait --no-recreate api
 
 db-revision: ## Create a new Alembic revision. Requires MSG="...".
 	@if [ -z "$(MSG)" ]; then \
@@ -75,6 +77,8 @@ db-reset: ## Full wipe + rebuild + fresh migrate (destructive: drops the volume 
 	$(COMPOSE) down -v
 	$(COMPOSE) up --wait --build
 	$(COMPOSE) exec api alembic upgrade head
+	$(COMPOSE) restart api
+	$(COMPOSE) up -d --wait --no-recreate api
 
 test-api: ## Run pytest inside the api container.
 	$(COMPOSE) exec api pytest -v

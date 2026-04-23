@@ -46,6 +46,10 @@ from daymark_api.core.errors import register_error_handlers
 from daymark_api.core.seed import ensure_default_user
 from daymark_api.models.user import User
 from daymark_api.routers.challenges import router as challenges_router
+from daymark_api.routers.pages import (
+    challenges_pages_router,
+    pages_router,
+)
 from daymark_api.routers.templates import router as templates_router
 
 logger = logging.getLogger(__name__)
@@ -176,5 +180,12 @@ async def get_me(session: AsyncSession = Depends(get_session)) -> MeResponse:
 # ``include_router`` call here.
 v1_router.include_router(templates_router)
 v1_router.include_router(challenges_router)
+# M4 — pages domain. Two routers because the URL layout is split:
+# ``challenges_pages_router`` owns ``/challenges/{id}/pages`` (nested
+# under a challenge); ``pages_router`` owns ``/pages/{id}`` (detail and
+# nested item-result upsert). Both share the ``pages`` tag so Swagger
+# groups them together.
+v1_router.include_router(challenges_pages_router)
+v1_router.include_router(pages_router)
 
 app.include_router(v1_router)

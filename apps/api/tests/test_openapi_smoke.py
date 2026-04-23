@@ -43,6 +43,14 @@ _M2_ROUTES: list[tuple[str, set[str]]] = [
     ("/api/v1/templates/{template_id}/items/reorder", {"post"}),
     ("/api/v1/challenges", {"get", "post"}),
     ("/api/v1/challenges/{challenge_id}", {"get", "patch", "delete"}),
+    # M4 — pages domain. Listed here rather than in a second list so
+    # the shared missing-paths / missing-methods audit below keeps
+    # working as a single pass; tests still read "M2" in names for
+    # historical continuity, but the canonical-routes invariant covers
+    # everything mounted on the app.
+    ("/api/v1/challenges/{challenge_id}/pages", {"get", "post"}),
+    ("/api/v1/pages/{page_id}", {"get", "delete"}),
+    ("/api/v1/pages/{page_id}/items/{template_item_id}", {"put"}),
 ]
 """Canonical (path, {methods}) pairs for every route M2 ships.
 
@@ -52,7 +60,7 @@ renamed, or has its method set narrowed. Keeping this list small and
 flat makes failures obvious: the diff names the missing path.
 """
 
-_ALLOWED_TAGS: set[str] = {"v1", "templates", "challenges"}
+_ALLOWED_TAGS: set[str] = {"v1", "templates", "challenges", "pages"}
 """Tags every operation MUST declare at least one of.
 
 ``v1`` covers the health + me endpoints mounted directly on the

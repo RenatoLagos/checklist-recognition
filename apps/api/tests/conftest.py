@@ -29,6 +29,7 @@ import os
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -51,6 +52,8 @@ from daymark_api.core.config import get_settings
 from daymark_api.core.db import get_session
 from daymark_api.main import app as _fastapi_app
 from daymark_api.models.challenge import Challenge
+from daymark_api.models.item_result import ItemResult
+from daymark_api.models.page_instance import PageInstance
 from daymark_api.models.template import Template
 from daymark_api.models.template_item import TemplateItem
 from daymark_api.models.user import User
@@ -542,5 +545,138 @@ async def make_template_item(
         db_session.add(item)
         await db_session.flush()
         return item
+
+    return _make
+
+
+# ---------------------------------------------------------------------------
+# M4 factories (PageInstance, ItemResult)
+#
+# Same savepoint-scoped pattern as the earlier factories. PageInstances
+# belong to a (template, challenge) pair and snapshot ``template_version``
+# at insert time — the ``make_page_instance`` factory signature takes the
+# template + challenge explicitly so cross-user tests can mix and match
+# without pulling the router's template-ownership rule into the fixture.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def make_page_instance(
+    db_session: AsyncSession,
+) -> Callable[..., Awaitable[PageInstance]]:
+    """Return an async factory that creates :class:`PageInstance` rows.
+
+    Usage::
+
+        page = await make_page_instance(template=tpl, challenge=ch)
+        page_day2 = await make_page_instance(
+            template=tpl,
+            challenge=ch,
+            challenge_day=2,
+            iso_date=date(2026, 1, 2),
+        )
+
+    Defaults mirror "first day of the challenge" — ``challenge_day=1``,
+    ``iso_date=date.today()``, ``display_date="Day 1"``. Callers
+    override whatever they need via kwargs. ``template_version`` is
+    snapshotted from ``template.version`` automatically (matching the
+    router behavior) unless explicitly overridden. ``pdf_file_path``
+    and ``qr_payload`` default to ``None`` per M4 proposal NG1/NG2.
+
+    Rows go through ``session.add + flush`` so server-assigned
+    columns (``id``, ``created_at``) are populated before the caller
+    uses them; the outer savepoint owned by :func:`db_session` rolls
+    everything back on teardown.
+    """
+
+    async def _make(
+        template: Template,
+        challenge: Challenge,
+        **overrides: object,
+    ) -> PageInstance:
+        defaults: dict[str, object] = {
+            "template_version": template.version,
+            "challenge_day": 1,
+            "challenge_total": challenge.total_days,
+            "display_date": "Day 1",
+            "iso_date": date.today(),
+            "pdf_file_path": None,
+            "qr_payload": None,
+        }
+        defaults.update(overrides)
+        page = PageInstance(
+            template_id=template.id,
+            challenge_id=challenge.id,
+            **defaults,
+        )
+        db_session.add(page)
+        await db_session.flush()
+        return page
+
+    return _make
+
+
+@pytest.fixture
+async def make_item_result(
+    db_session: AsyncSession,
+) -> Callable[..., Awaitable[ItemResult]]:
+    """Return an async factory that creates :class:`ItemResult` rows.
+
+    Usage::
+
+        result = await make_item_result(page=page, item=checkbox_item, value=True)
+        result2 = await make_item_result(
+            page=page,
+            item=text_item,
+            value="ok",
+            source="manual",
+        )
+
+    The factory routes ``value`` to the correct column
+    (``value_bool`` / ``value_text`` / ``value_number``) based on
+    ``item.type``. This mirrors the router's dispatch so tests can
+    seed item_results in the same shape the API would produce — a
+    second factory that exposes the raw columns would invite a
+    divergence where fixture data does not match wire-layer
+    behavior.
+
+    Defaults: ``source='manual'`` (M4's only supported source per
+    proposal NG3) and ``corrected_manually=False``.
+    """
+
+    async def _make(
+        page: PageInstance,
+        item: TemplateItem,
+        value: object,
+        **overrides: object,
+    ) -> ItemResult:
+        value_bool: bool | None = None
+        value_text: str | None = None
+        value_number: Decimal | None = None
+        if item.type == "checkbox":
+            value_bool = bool(value)
+        elif item.type == "text":
+            value_text = value  # type: ignore[assignment]
+        elif item.type == "number":
+            value_number = Decimal(str(value))
+        else:  # pragma: no cover — item CHECK constraint prevents this
+            raise ValueError(f"Unsupported item.type={item.type!r} in fixture")
+
+        defaults: dict[str, object | None] = {
+            "value_bool": value_bool,
+            "value_text": value_text,
+            "value_number": value_number,
+            "source": "manual",
+            "corrected_manually": False,
+        }
+        defaults.update(overrides)
+        result = ItemResult(
+            page_instance_id=page.id,
+            template_item_id=item.id,
+            **defaults,
+        )
+        db_session.add(result)
+        await db_session.flush()
+        return result
 
     return _make

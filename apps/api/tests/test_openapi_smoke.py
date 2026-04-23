@@ -51,6 +51,10 @@ _M2_ROUTES: list[tuple[str, set[str]]] = [
     ("/api/v1/challenges/{challenge_id}/pages", {"get", "post"}),
     ("/api/v1/pages/{page_id}", {"get", "delete"}),
     ("/api/v1/pages/{page_id}/items/{template_item_id}", {"put"}),
+    # M5 — PDF render + download. Both live under the shared ``pages``
+    # tag (no new tag) so Swagger groups them with the CRUD routes.
+    ("/api/v1/pages/{page_id}/render", {"post"}),
+    ("/api/v1/pages/{page_id}/pdf", {"get"}),
 ]
 """Canonical (path, {methods}) pairs for every route M2 ships.
 

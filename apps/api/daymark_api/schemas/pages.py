@@ -186,10 +186,14 @@ class PageInstanceRead(ReadModel):
             (denormalized from ``challenge.total_days``).
         iso_date: ISO-formatted machine-indexable date.
         display_date: Verbatim rendered date string.
-        pdf_file_path: Path to the rendered PDF; always null on M4
-            (proposal NG1 — no renderer yet).
+        pdf_file_path: Path to the rendered PDF; null until the M5
+            renderer populates it via ``POST /pages/{id}/render``.
         qr_payload: JSONB blob encoded into the page's QR code; always
             null on M4 (proposal NG2 — no QR encoder yet).
+        rendered_at: Timestamp of the most recent successful render.
+            Null on fresh rows (never rendered); bumped on every
+            successful ``POST /pages/{id}/render`` call. See ADR-025
+            for re-render semantics.
         item_results: Eager-loaded list of :class:`ItemResultRead`
             rows. Ordered by underlying
             :class:`TemplateItem.position_index` ASC at the handler
@@ -208,6 +212,7 @@ class PageInstanceRead(ReadModel):
     display_date: str
     pdf_file_path: str | None = None
     qr_payload: dict[str, Any] | None = None
+    rendered_at: datetime | None = None
     item_results: list[ItemResultRead] = Field(default_factory=list)
     created_at: datetime
 

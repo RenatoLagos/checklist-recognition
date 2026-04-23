@@ -47,6 +47,7 @@ from daymark_api.core.seed import ensure_default_user
 from daymark_api.models.user import User
 from daymark_api.routers.challenges import router as challenges_router
 from daymark_api.routers.pages import (
+    PDF_ROOT,
     challenges_pages_router,
     pages_router,
 )
@@ -74,6 +75,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """
 
     settings = get_settings()
+
+    # M5: make sure the PDF storage directory exists before any render
+    # request can hit the router. The pdf_engine's
+    # ``render_page_to_path`` also mkdirs lazily (belt-and-suspenders),
+    # but creating it here once at boot avoids racing multiple workers
+    # on a cold compose volume mount.
+    try:
+        PDF_ROOT.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        # A misconfigured host bind-mount that rejects mkdir is an
+        # infrastructure problem, not a boot-blocking one for the rest
+        # of the API — log a warning and let the render endpoint be
+        # the one that surfaces the 500 if a request actually arrives.
+        logger.warning(
+            "Failed to ensure PDF_ROOT=%s exists: %s", PDF_ROOT, exc,
+        )
+
     async with AsyncSessionLocal() as session:
         try:
             await ensure_default_user(session, settings.daymark_user_email)

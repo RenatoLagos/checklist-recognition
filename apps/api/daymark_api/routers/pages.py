@@ -78,17 +78,24 @@ Invariants every handler enforces:
 
 from __future__ import annotations
 
+import logging
+import os
+from datetime import datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 from uuid import UUID
 
+from daymark_pdf_engine import RenderItem, render_page_to_path
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi.responses import FileResponse
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from daymark_api.core.auth import get_current_user
 from daymark_api.core.db import get_session
-from daymark_api.core.errors import ConflictError, NotFoundError
+from daymark_api.core.errors import ConflictError, DomainError, NotFoundError
 from daymark_api.core.repo import page_scoped_select, user_scoped_select
 from daymark_api.models.challenge import Challenge
 from daymark_api.models.item_result import ItemResult
@@ -102,6 +109,40 @@ from daymark_api.schemas.pages import (
     PageInstanceCreate,
     PageInstanceRead,
 )
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# PDF render/download (M5) — module-level config
+# ---------------------------------------------------------------------------
+
+# Directory that holds every rendered PDF. Declared as a module-level
+# constant so tests can monkeypatch
+# ``daymark_api.routers.pages.PDF_ROOT`` to a ``tmp_path`` per test run
+# without touching the shared ``/app/data/pdfs/`` bind-mount.
+#
+# Env override (``DAYMARK_PDF_ROOT``) exists for the rare case where a
+# non-standard layout is deployed; the default matches the compose
+# bind-mount (``../../data:/app/data``) so no extra config is needed in
+# the default dev stack.
+PDF_ROOT: Path = Path(os.environ.get("DAYMARK_PDF_ROOT", "/app/data/pdfs"))
+
+
+class RenderError(DomainError):
+    """Rendering pipeline failed (HTTP 500).
+
+    Raised by the render endpoint when the pdf_engine pipeline
+    (``build_context`` → ``render_html`` → ``html_to_pdf_bytes`` →
+    atomic write) raises, OR when the DB commit after a successful
+    write fails. The ``DomainError`` base handler serializes this to
+    the uniform ``{"detail": "Rendering failed"}`` body — no
+    traceback, no filesystem path leaked (spec
+    path-traversal-safety-b).
+    """
+
+    status_code: int = status.HTTP_500_INTERNAL_SERVER_ERROR
+    detail: str = "Rendering failed"
 
 # Two routers because the URL layout is split: challenge-nested routes
 # live under /challenges/{id}/pages, while detail / item-result routes
@@ -361,9 +402,221 @@ async def delete_page(
     """
 
     page = await _fetch_page_or_404(session, current_user, page_id)
+    had_pdf = page.pdf_file_path is not None
+    # Capture the id before the ORM row goes away — ``page.id`` is safe
+    # to read post-commit because ``expire_on_commit=False`` is set on
+    # :class:`AsyncSessionLocal`, but the defensive copy keeps this
+    # handler independent of that global tuning.
+    page_id_value = page.id
+
     await session.delete(page)
     await session.commit()
+
+    if had_pdf:
+        _unlink_pdf_best_effort(page_id_value)
+
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---------------------------------------------------------------------------
+# Render + download endpoints (M5)
+# ---------------------------------------------------------------------------
+
+
+@pages_router.post(
+    "/{page_id}/render",
+    response_model=PageInstanceRead,
+    summary="Render the page to a PDF on disk (idempotent)",
+)
+async def render_page(
+    page_id: UUID,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> PageInstanceRead:
+    """Render ``page_id`` to ``{PDF_ROOT}/{page_id}.pdf`` and update the row.
+
+    Invariants enforced here:
+
+    1. **User-scoping.** The page is resolved through
+       :func:`page_scoped_select` so cross-user / unknown ``page_id``
+       returns 404 (spec cross-user-guardrails-a).
+    2. **Idempotent overwrite.** Re-posting on an already-rendered
+       page overwrites the file atomically (ADR-027: temp-then-rename
+       inside ``render_page_to_path``) and bumps ``rendered_at``. The
+       wire response is always 200, never 409 — idempotent writes are
+       the whole point of the render endpoint (spec
+       api-render-endpoint-a, ``Idempotent overwrite on re-render``).
+    3. **Never-orphan.** If the renderer raises, the pdf_engine's
+       ``io.py`` unlinks its temp file before re-raising. We then
+       surface ``RenderError`` (500) without touching ``pdf_file_path``
+       or ``rendered_at`` (spec file-lifecycle-b). If the DB commit
+       after the write fails, we best-effort unlink the final file
+       before re-raising — the row stays consistent with disk.
+    4. **Template-current rendering.** Per ADR-025 the pinned
+       ``template_version`` does NOT mutate on re-render, but the items
+       fed to the template come from the current live
+       :class:`TemplateItem` rows (filtered by ``is_active=True`` and
+       sorted by ``position_index``). This is the "render from
+       current" debt flagged in the design — acceptable for v1, will
+       be revisited when template snapshots ship.
+
+    Parameters:
+        page_id: UUIDv7 of the page to render.
+        current_user: Auth-resolved :class:`User`.
+        session: Request-scoped :class:`AsyncSession`; committed on
+            success.
+
+    Returns:
+        The updated :class:`PageInstanceRead` with ``pdf_file_path``
+        and ``rendered_at`` both non-null.
+
+    Raises:
+        NotFoundError: 404 when the page or its template is missing /
+            owned by another user.
+        RenderError: 500 when the renderer itself fails OR the post-
+            write DB commit fails. The file on disk is cleaned up
+            before the exception bubbles out (never-orphan).
+    """
+
+    page = await _fetch_page_or_404(session, current_user, page_id)
+    template = await _fetch_template_for_render(session, current_user, page.template_id)
+
+    render_items = [
+        RenderItem(
+            type=item.type,  # type: ignore[arg-type]
+            label=item.label,
+            position_index=item.position_index,
+        )
+        for item in template.items
+        if item.is_active
+    ]
+
+    try:
+        final_path = render_page_to_path(
+            page_id=page.id,
+            pdf_root=PDF_ROOT,
+            template_title=template.title,
+            template_subtitle=template.subtitle,
+            template_language=template.language,
+            paper_size=template.paper_size,
+            items=render_items,
+            challenge_day=page.challenge_day,
+            challenge_total=page.challenge_total,
+            iso_date=page.iso_date,
+            display_date=page.display_date,
+        )
+    except Exception as exc:  # noqa: BLE001 — renderer exposes no typed base
+        # pdf_engine.io.render_page_to_path already best-effort unlinks
+        # its temp file; we just surface a 500 with the uniform body.
+        logger.exception("PDF render failed for page_id=%s", page.id)
+        raise RenderError() from exc
+
+    # File is on disk. Now pin the DB columns. If this commit fails,
+    # we're obligated to unlink the file so the filesystem doesn't
+    # keep an orphan (spec file-lifecycle-b "DB update failure
+    # unlinks file").
+    page.pdf_file_path = str(final_path)
+    page.rendered_at = datetime.now(tz=timezone.utc)
+    try:
+        await session.commit()
+    except SQLAlchemyError as exc:
+        logger.exception("DB commit after render failed for page_id=%s", page.id)
+        try:
+            final_path.unlink(missing_ok=True)
+        except OSError:
+            # Best-effort — the 500 still needs to reach the client.
+            logger.warning(
+                "Failed to unlink %s after DB commit failure", final_path,
+                exc_info=True,
+            )
+        raise RenderError() from exc
+
+    await session.refresh(page, attribute_names=["item_results"])
+    return PageInstanceRead.model_validate(page)
+
+
+@pages_router.get(
+    "/{page_id}/pdf",
+    response_class=FileResponse,
+    summary="Stream the rendered PDF inline (user-scoped)",
+)
+async def download_page_pdf(
+    page_id: UUID,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> FileResponse:
+    """Stream ``{PDF_ROOT}/{page_id}.pdf`` back to the caller.
+
+    Contract:
+
+    * The SQL lookup goes through :func:`page_scoped_select` — cross-
+      user / unknown page returns 404 (spec
+      cross-user-guardrails-a).
+    * The filesystem path is always computed server-side as
+      ``PDF_ROOT / f"{page_id}.pdf"``; the DB column ``pdf_file_path``
+      is used ONLY as a boolean-flavored "has a PDF been rendered?"
+      signal (ADR-026 / spec path-traversal-safety-b).
+    * ``resolve()`` descendant check ensures a tampered
+      ``pdf_file_path`` cannot coerce the handler into reading outside
+      ``PDF_ROOT`` (spec path-traversal-safety-a).
+    * ``Content-Disposition`` is explicitly set to ``inline`` so
+      browsers preview the PDF in-tab instead of forcing an attachment
+      download (ADR-029). Starlette's :class:`FileResponse` defaults to
+      ``attachment`` when ``filename=`` is passed, so the header is
+      set by hand here.
+
+    Parameters:
+        page_id: UUIDv7 of the page whose PDF to stream.
+        current_user: Auth-resolved :class:`User`.
+        session: Request-scoped :class:`AsyncSession`.
+
+    Returns:
+        A :class:`FileResponse` streaming ``application/pdf`` bytes
+        with ``Content-Disposition: inline``.
+
+    Raises:
+        NotFoundError: 404 when the page is missing / cross-user,
+            when the page has never been rendered (``pdf_file_path IS
+            NULL``), or when the file is gone from disk.
+    """
+
+    page = await _fetch_page_or_404(session, current_user, page_id)
+
+    if page.pdf_file_path is None:
+        raise NotFoundError("PDF not rendered")
+
+    expected = PDF_ROOT / f"{page.id}.pdf"
+    # Path-traversal defense-in-depth. ``page.id`` is a UUID (no path
+    # characters), so this should never fire — but the check costs
+    # nothing and is the last line against a future regression that
+    # starts feeding user input into the path (spec
+    # path-traversal-safety-a / -b).
+    expected_resolved = expected.resolve()
+    root_resolved = PDF_ROOT.resolve()
+    if (
+        root_resolved not in expected_resolved.parents
+        and expected_resolved != root_resolved
+    ):
+        raise NotFoundError("PDF not found")
+
+    if not expected.exists():
+        # The row says we rendered but the file is gone from disk — a
+        # user manually deleted it, or a volume blew away. Report 404
+        # with no path (spec path-traversal-safety-b "Log but do not
+        # leak absolute paths"). Log with the path so operators can
+        # investigate.
+        logger.warning(
+            "PDF file missing on disk for page_id=%s path=%s",
+            page.id,
+            expected,
+        )
+        raise NotFoundError("PDF file missing on disk")
+
+    return FileResponse(
+        path=expected,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{page.id}.pdf"'},
+    )
 
 
 @pages_router.put(
@@ -562,6 +815,74 @@ async def _fetch_page_or_404(
     if page is None:
         raise NotFoundError("Page not found")
     return page
+
+
+async def _fetch_template_for_render(
+    session: AsyncSession,
+    user: User,
+    template_id: UUID,
+) -> Template:
+    """Load ``template_id`` (user-scoped) with its items eager-loaded.
+
+    Used exclusively by :func:`render_page`. Differs from
+    :func:`_fetch_template_or_404` in that this variant eager-loads
+    :attr:`Template.items` via ``selectinload`` so the renderer can
+    build :class:`RenderItem` instances without triggering a lazy
+    load. Cross-user / missing template ID → 404.
+
+    The items are filtered and sorted at the handler layer (not in
+    SQL) because the sort + ``is_active`` filter is small and the
+    readability of a Python comprehension wins over a second WHERE
+    clause on the relationship ``primaryjoin``.
+    """
+
+    stmt = (
+        user_scoped_select(Template, user)
+        .where(Template.id == template_id)
+        .options(selectinload(Template.items))
+    )
+    result = await session.execute(stmt)
+    template = result.scalar_one_or_none()
+    if template is None:
+        raise NotFoundError("Template not found")
+    return template
+
+
+def _unlink_pdf_best_effort(page_id: UUID) -> None:
+    """Best-effort delete of the PDF for ``page_id`` under :data:`PDF_ROOT`.
+
+    Invoked from :func:`delete_page` after the DB row is committed-
+    gone. Swallows every filesystem error — the row is already gone,
+    so failing to clean up the file is an ops-visible inconsistency
+    (there will be a log line) but never a user-facing 500. Missing
+    files are treated as success (``missing_ok=True``) so a page that
+    was manually cleaned up out-of-band deletes cleanly.
+
+    Also enforces the path-traversal descendant check (ADR-026 /
+    spec path-traversal-safety-a): a tampered ``page_id`` that
+    somehow produces a path escaping :data:`PDF_ROOT` refuses the
+    unlink without touching the filesystem.
+    """
+
+    path = PDF_ROOT / f"{page_id}.pdf"
+    try:
+        resolved = path.resolve()
+        root_resolved = PDF_ROOT.resolve()
+        if (
+            root_resolved not in resolved.parents
+            and resolved != root_resolved
+        ):
+            logger.warning(
+                "Refused to unlink path outside PDF_ROOT for page_id=%s path=%s",
+                page_id,
+                path,
+            )
+            return
+        path.unlink(missing_ok=True)
+    except Exception:  # noqa: BLE001 — swallow every unlink failure
+        logger.warning(
+            "PDF unlink failed for page_id=%s", page_id, exc_info=True,
+        )
 
 
 async def _fetch_template_item_or_404(

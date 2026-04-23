@@ -87,9 +87,13 @@ class ItemResult(Base, UUIDPrimaryKey, CreatedAtMixin):
         ),
     )
 
+    # ``ondelete="CASCADE"`` set by M4 (migration 0002): deleting a
+    # page_instance via DELETE /pages/{id} cleans up its child results
+    # in the same DB round-trip. Previously RESTRICT (M1) — see design
+    # doc ADR-021.
     page_instance_id: Mapped["uuid.UUID"] = mapped_column(
         PgUUID(as_uuid=True),
-        ForeignKey("page_instances.id", ondelete="RESTRICT"),
+        ForeignKey("page_instances.id", ondelete="CASCADE"),
         nullable=False,
     )
     template_item_id: Mapped["uuid.UUID"] = mapped_column(

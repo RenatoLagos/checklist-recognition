@@ -31,7 +31,7 @@ import uuid
 from datetime import date as date_type
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Date, ForeignKey, Index, Integer, String
+from sqlalchemy import Date, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PgUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -73,6 +73,17 @@ class PageInstance(Base, UUIDPrimaryKey, CreatedAtMixin):
     __tablename__ = "page_instances"
     __table_args__ = (
         Index("ix_page_instances_iso_date", "iso_date"),
+        # M4 (migration 0002): enforce one page per (challenge, day) at
+        # the DB layer so concurrent POST retries for the same day
+        # surface as IntegrityError → 409 CONFLICT in the router. NULL
+        # challenge_id rows are treated as distinct by Postgres UNIQUE
+        # (ad-hoc pages are unconstrained), which is the intended
+        # behavior.
+        UniqueConstraint(
+            "challenge_id",
+            "challenge_day",
+            name="uq_page_instances_challenge_day",
+        ),
     )
 
     template_id: Mapped["uuid.UUID"] = mapped_column(
@@ -90,8 +101,11 @@ class PageInstance(Base, UUIDPrimaryKey, CreatedAtMixin):
     challenge_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
     display_date: Mapped[str] = mapped_column(String(128), nullable=False)
     iso_date: Mapped[date_type] = mapped_column(Date, nullable=False)
-    qr_payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
-    pdf_file_path: Mapped[str] = mapped_column(String(512), nullable=False)
+    # Nullable from M4 (migration 0002): the row is created before the
+    # PDF is rendered / QR payload finalized. Both are filled in by the
+    # renderer in a later step of the same request.
+    qr_payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    pdf_file_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
     template: Mapped["Template"] = relationship(
         "Template",
@@ -105,9 +119,15 @@ class PageInstance(Base, UUIDPrimaryKey, CreatedAtMixin):
         "Scan",
         back_populates="page_instance",
     )
+    # ``cascade="all, delete-orphan"`` mirrors the M4 migration's flip of
+    # the item_results FK to ``ON DELETE CASCADE`` (migration 0002). The
+    # DB enforces the cleanup; this ORM hint keeps in-memory sessions
+    # consistent when the page is deleted via the ORM.
     item_results: Mapped[list["ItemResult"]] = relationship(
         "ItemResult",
         back_populates="page_instance",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
 
 

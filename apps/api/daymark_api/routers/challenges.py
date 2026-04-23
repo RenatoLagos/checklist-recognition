@@ -152,8 +152,13 @@ async def list_challenges(
         A list of :class:`ChallengeRead` models — possibly empty.
     """
 
+    # Tiebreak by id.desc() — rows created within the same microsecond
+    # would otherwise have ambiguous order. UUIDv7 ids are time-ordered,
+    # so id.desc() is a stable proxy for "newest first" that matches
+    # created_at.desc() intent.
     stmt = user_scoped_select(Challenge, current_user).order_by(
         Challenge.created_at.desc(),
+        Challenge.id.desc(),
     )
     result = await session.execute(stmt)
     challenges = result.scalars().all()

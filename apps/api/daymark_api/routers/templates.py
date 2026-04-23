@@ -261,7 +261,11 @@ async def list_templates(
     stmt = (
         user_scoped_select(Template, current_user)
         .options(selectinload(Template.items))
-        .order_by(Template.created_at.desc())
+        # Tiebreak by id.desc() — rows created within the same microsecond
+        # would otherwise have ambiguous order. UUIDv7 ids are time-ordered,
+        # so id.desc() is a stable proxy for "newest first" that matches
+        # created_at.desc() intent.
+        .order_by(Template.created_at.desc(), Template.id.desc())
     )
     if not include_inactive:
         stmt = stmt.where(Template.is_active.is_(True))

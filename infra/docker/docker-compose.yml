@@ -93,14 +93,20 @@ services:
     build:
       context: ../..
       dockerfile: infra/docker/web.Dockerfile
+      args:
+        # Passed into Next's `rewrites()` at BUILD time so the proxy
+        # destination is baked into the server bundle. Keep in sync with the
+        # runtime `API_URL_INTERNAL` below.
+        API_URL_INTERNAL: ${API_URL_INTERNAL:-http://api:8000}
     image: daymark-web:dev
     container_name: daymark-web
     restart: unless-stopped
     environment:
-      # In-cluster calls use the service DNS name `api`. Browser-side code
-      # should use NEXT_PUBLIC_API_URL from the host perspective if applicable
-      # (currently the same — same-origin proxy not yet set up).
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://api:8000/api/v1}
+      # Same-origin proxy: the browser ONLY hits /api/v1/* on the web origin,
+      # and Next.js rewrites (server-side) forwards to API_URL_INTERNAL.
+      # This var is SERVER-ONLY on purpose — never expose the api hostname to
+      # the browser (no NEXT_PUBLIC_* variant).
+      API_URL_INTERNAL: ${API_URL_INTERNAL:-http://api:8000}
       NODE_ENV: production
     depends_on:
       api:

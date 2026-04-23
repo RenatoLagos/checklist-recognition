@@ -52,6 +52,14 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
 # ---------- Stage 2: builder ----------
 FROM node:${NODE_VERSION} AS builder
 
+# Next.js bakes the destinations declared in next.config.mjs `rewrites()` into
+# the server at BUILD time. For the same-origin /api/v1/* → api-container
+# proxy (see apps/web/next.config.mjs) we must therefore have the target URL
+# available while `next build` runs. Compose passes the host-internal DNS
+# name via `--build-arg` (see docker-compose.yml web.build.args).
+ARG API_URL_INTERNAL=http://api:8000
+ENV API_URL_INTERNAL=${API_URL_INTERNAL}
+
 ENV PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH \
     NEXT_TELEMETRY_DISABLED=1 \

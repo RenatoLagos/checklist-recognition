@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import date
 
 from daymark_pdf_engine.context import RenderItem, build_context
+from daymark_pdf_engine.qr import build_qr_payload, encode_qr_png, qr_data_uri
 from daymark_pdf_engine.render import html_to_pdf_bytes, render_html
 
 
@@ -43,3 +44,43 @@ def test_render_emits_real_pdf_bytes() -> None:
     # Size sanity — a one-page Daymark PDF is a few KB minimum. If this
     # trips it usually means WeasyPrint emitted an empty document.
     assert len(pdf_bytes) > 1024, f"suspiciously small PDF: {len(pdf_bytes)} bytes"
+
+
+def test_render_emits_pdf_with_embedded_qr(tmp_path: object) -> None:
+    """M6 smoke — the full QR chain is wired through the template.
+
+    Builds a real QR payload → encodes → data-URI-wraps → passes through
+    build_context → render_html → asserts the data URI appears in the
+    rendered HTML. PDF emission is kept out of this smoke (the M5 smoke
+    above already covers WeasyPrint) to keep the suite budget tight.
+    """
+
+    del tmp_path  # not used — render_html does not write files
+    payload = build_qr_payload(
+        page_id="00000000-0000-0000-0000-000000000001",
+        challenge_day=7,
+    )
+    png = encode_qr_png(payload)
+    uri = qr_data_uri(png)
+
+    context = build_context(
+        template_title="Hábitos Diarios",
+        template_subtitle="Rutina mañanera",
+        template_language="es",
+        paper_size="A4",
+        items=[
+            RenderItem(type="checkbox", label="Agua 2L", position_index=0),
+        ],
+        challenge_day=7,
+        challenge_total=30,
+        iso_date=date(2026, 4, 23),
+        display_date="23 de abril de 2026",
+        qr_data_uri=uri,
+    )
+    html = render_html(context)
+
+    # The rendered HTML must carry the data URI verbatim (|safe) — if
+    # autoescape mangled it (ADR-033 regression), this substring check
+    # trips immediately.
+    assert uri in html
+    assert 'class="qr-code"' in html

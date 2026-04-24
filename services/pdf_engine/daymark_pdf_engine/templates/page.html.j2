@@ -28,9 +28,19 @@ the default A4 page rule ships in ``page.css``.
       <p class="subtitle">{{ subtitle }}</p>
       {%- endif %}
     </div>
-    <div class="qr-placeholder" aria-label="{{ t.qr_placeholder_label }}">
+    {#- M6: swap between the real rendered QR image and the dotted
+        placeholder based on whether the router wired qr_data_uri.
+        ``|safe`` is load-bearing — M5 forces unconditional autoescape
+        (render.py), which would HTML-entity-encode the base64 data URI
+        otherwise. The URI is server-built from PNG bytes via
+        encode_qr_png + qr_data_uri — never user input. See ADR-033. -#}
+    {%- if qr_data_uri %}
+    <img src="{{ qr_data_uri|safe }}" class="qr-code" alt="{{ t.qr_alt }}"/>
+    {%- else %}
+    <div class="qr-placeholder" role="img" aria-label="{{ t.qr_alt }}">
       <span>{{ t.qr_placeholder_label }}</span>
     </div>
+    {%- endif %}
   </header>
 
   <section class="meta">

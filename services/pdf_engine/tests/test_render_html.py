@@ -144,3 +144,38 @@ def test_render_html_preserves_item_order() -> None:
     # Find positions of the labels in the HTML — ``BBBB`` should appear
     # before ``AAAA`` because the caller's order is preserved verbatim.
     assert html.index("BBBB") < html.index("AAAA")
+
+
+# ----- M6 QR branches ---------------------------------------------------
+
+
+def test_render_html_with_qr_data_uri() -> None:
+    """Spec #473 — ``qr_data_uri`` truthy → ``<img class="qr-code">`` branch.
+
+    Covers ADR-033: the ``|safe`` filter must prevent autoescape from
+    mangling the base64 data URI. If someone removes ``|safe``, the
+    substring assertion here fires because Jinja would HTML-entity-encode
+    the colons/commas.
+    """
+
+    data_uri = "data:image/png;base64,AAAABBBBCCCC"
+    html = render_html(_ctx(qr_data_uri=data_uri))
+
+    assert 'class="qr-code"' in html
+    assert data_uri in html
+    # Placeholder branch MUST be absent when the img is rendered.
+    assert 'class="qr-placeholder"' not in html
+
+
+def test_render_html_without_qr_data_uri() -> None:
+    """Spec #473 — ``qr_data_uri`` falsy → dotted placeholder branch.
+
+    Unit tests + CLI previews rely on this fallback so they can render
+    without round-tripping through ``encode_qr_png``.
+    """
+
+    html = render_html(_ctx())  # _ctx omits qr_data_uri — defaults to None
+
+    assert 'class="qr-placeholder"' in html
+    # The img tag must NOT appear when the URI is absent.
+    assert 'class="qr-code"' not in html

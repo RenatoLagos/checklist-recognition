@@ -57,6 +57,7 @@ def build_context(
     challenge_total: int | None,
     iso_date: date,
     display_date: str,
+    qr_data_uri: str | None = None,
 ) -> dict[str, Any]:
     """Assemble the Jinja render context from router-level inputs.
 
@@ -82,12 +83,16 @@ def build_context(
             secondary date label.
         display_date: Human-formatted date (locale-aware string the
             router produces).
+        qr_data_uri: Optional ``data:image/png;base64,...`` URI for the
+            rendered QR code (M6). ``None`` when the caller is rendering
+            without QR orchestration (unit tests, CLI preview); the
+            template falls back to the dotted placeholder in that case.
 
     Returns:
         A dict with keys: ``t`` (i18n strings), ``lang``, ``title``,
         ``subtitle``, ``items``, ``paper_size``, ``day_of_total``,
-        ``iso_date``, ``display_date``. Consumed verbatim by
-        ``render_html``.
+        ``iso_date``, ``display_date``, ``qr_data_uri``. Consumed
+        verbatim by ``render_html``.
     """
 
     strings = get_strings(template_language)
@@ -119,6 +124,11 @@ def build_context(
         "day_of_total": day_of_total,
         "iso_date": iso_date.isoformat(),
         "display_date": display_date,
+        # Pass-through: the template conditionally swaps between the real
+        # QR image (``<img>``) and the dotted placeholder (``<div>``) on
+        # the truthiness of this key. M5 unit tests omit it — the
+        # default ``None`` keeps the placeholder branch.
+        "qr_data_uri": qr_data_uri,
     }
 
 

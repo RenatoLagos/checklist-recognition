@@ -41,7 +41,9 @@ body {
 }
 
 /* QR placeholder — fixed-size dotted rectangle in the top-right corner.
- * M5 only reserves the space; M6 replaces it with the real QR image. */
+ * M5 only reserves the space; M6 replaces it with the real QR image
+ * when ``qr_data_uri`` is wired. Kept unchanged for the null branch
+ * (unit tests, CLI preview, ad-hoc pages without router orchestration). */
 .qr-placeholder {
   width: 30mm;
   height: 30mm;
@@ -53,6 +55,16 @@ body {
   color: #666;
   box-sizing: border-box;
   padding: 1mm;
+}
+
+/* M6: rendered QR image — pixel-identical box to ``.qr-placeholder``
+ * so the swap is invisible to downstream layout. The ``border=2`` quiet
+ * zone emitted by the qrcode lib (see qr.py) handles the scannable
+ * margin, so no CSS border here. */
+.qr-code {
+  width: 30mm;
+  height: 30mm;
+  box-sizing: border-box;
 }
 
 /* ---- Meta block (day-of-total + dates) ---- */

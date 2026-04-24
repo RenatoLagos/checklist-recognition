@@ -85,7 +85,13 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import UUID
 
-from daymark_pdf_engine import RenderItem, render_page_to_path
+from daymark_pdf_engine import (
+    RenderItem,
+    build_qr_payload,
+    encode_qr_png,
+    qr_data_uri,
+    render_page_to_path,
+)
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import FileResponse
 from sqlalchemy import select
@@ -466,16 +472,26 @@ async def render_page(
         session: Request-scoped :class:`AsyncSession`; committed on
             success.
 
+    M6 additions (ADR-032): the router also builds the QR payload via
+    :func:`daymark_pdf_engine.build_qr_payload`, encodes the PNG with
+    :func:`daymark_pdf_engine.encode_qr_png`, and threads the data URI
+    into the renderer. On render success, ``page.qr_payload`` is
+    persisted alongside ``pdf_file_path`` and ``rendered_at`` in the
+    same transaction — all three columns move together or none do.
+
     Returns:
-        The updated :class:`PageInstanceRead` with ``pdf_file_path``
-        and ``rendered_at`` both non-null.
+        The updated :class:`PageInstanceRead` with ``pdf_file_path``,
+        ``rendered_at`` and ``qr_payload`` all non-null.
 
     Raises:
         NotFoundError: 404 when the page or its template is missing /
             owned by another user.
         RenderError: 500 when the renderer itself fails OR the post-
             write DB commit fails. The file on disk is cleaned up
-            before the exception bubbles out (never-orphan).
+            before the exception bubbles out (never-orphan). On
+            failure, ``page.qr_payload`` is NOT mutated — the column
+            stays at its prior value (null on fresh pages, or the
+            previously-persisted payload on a re-render failure).
     """
 
     page = await _fetch_page_or_404(session, current_user, page_id)
@@ -491,6 +507,19 @@ async def render_page(
         if item.is_active
     ]
 
+    # M6 / ADR-032 — router owns QR orchestration. Build the payload,
+    # encode the PNG, and derive the data URI BEFORE calling the
+    # renderer so an invalid payload fails fast without a doomed
+    # WeasyPrint invocation. The renderer stays DB-unaware (ADR-026);
+    # it receives only the ``qr_data_uri`` string through the
+    # ``build_context`` kwargs.
+    qr_payload = build_qr_payload(
+        page_id=page.id,
+        challenge_day=page.challenge_day,
+    )
+    qr_png = encode_qr_png(qr_payload)
+    data_uri = qr_data_uri(qr_png)
+
     try:
         final_path = render_page_to_path(
             page_id=page.id,
@@ -504,19 +533,27 @@ async def render_page(
             challenge_total=page.challenge_total,
             iso_date=page.iso_date,
             display_date=page.display_date,
+            qr_data_uri=data_uri,
         )
     except Exception as exc:  # noqa: BLE001 — renderer exposes no typed base
         # pdf_engine.io.render_page_to_path already best-effort unlinks
         # its temp file; we just surface a 500 with the uniform body.
+        # ``page.qr_payload`` was NOT mutated before the call, so the
+        # DB row stays at its prior value (null on fresh pages, or the
+        # previously-persisted payload on a re-render failure). No
+        # rollback needed for dirty state on the instance.
         logger.exception("PDF render failed for page_id=%s", page.id)
         raise RenderError() from exc
 
     # File is on disk. Now pin the DB columns. If this commit fails,
     # we're obligated to unlink the file so the filesystem doesn't
     # keep an orphan (spec file-lifecycle-b "DB update failure
-    # unlinks file").
+    # unlinks file"). ``qr_payload`` is assigned here — after render
+    # returns cleanly — so a renderer failure cannot leave a dirty
+    # qr_payload on the session (risk #4 from the design).
     page.pdf_file_path = str(final_path)
     page.rendered_at = datetime.now(tz=timezone.utc)
+    page.qr_payload = qr_payload
     try:
         await session.commit()
     except SQLAlchemyError as exc:

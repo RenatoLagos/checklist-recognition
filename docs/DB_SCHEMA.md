@@ -143,7 +143,7 @@ but the page itself never mutates.
 | `challenge_total`  | `INTEGER`       | NULL     | Challenge length at render (denormalized for no-JOIN renders). |
 | `display_date`     | `VARCHAR(128)`  | NOT NULL | Verbatim rendered string (e.g. `"Lunes 04 de Abril"`).         |
 | `iso_date`         | `DATE`          | NOT NULL | Machine-indexable date (for range queries).                    |
-| `qr_payload`       | `JSONB`         | NOT NULL | Blob encoded into the page's QR code.                          |
+| `qr_payload`       | `JSONB`         | NULL     | Populated on render; schema v1 = `{v, pid, cd}`.               |
 | `pdf_file_path`    | `VARCHAR(512)`  | NOT NULL | Local disk in v1; object-storage path later.                   |
 | `created_at`       | `TIMESTAMPTZ`   | NOT NULL | `DEFAULT now()`.                                               |
 

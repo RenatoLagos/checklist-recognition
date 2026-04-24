@@ -564,6 +564,187 @@ async def test_delete_swallows_unlink_failures(
 
 
 # ---------------------------------------------------------------------------
+# POST /render — QR payload persistence (M6 / ADR-032)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_render_populates_qr_payload(
+    client: AsyncClient,
+    mock_render: dict[str, Any],
+) -> None:
+    """Fresh render → response + DB row carry the deterministic v1 QR payload."""
+
+    tpl = await _create_template(client)
+    ch = await _create_challenge(client)
+    page = await _create_page(
+        client,
+        ch["id"],
+        tpl["id"],
+        challenge_day=7,
+    )
+
+    assert page["qr_payload"] is None
+
+    response = await client.post(f"/api/v1/pages/{page['id']}/render")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+
+    # Wire response carries the exact v1 schema per ADR-030.
+    assert body["qr_payload"] == {
+        "v": 1,
+        "pid": page["id"],
+        "cd": 7,
+    }
+    # DB row also has the payload (not only the wire body).
+    get_response = await client.get(f"/api/v1/pages/{page['id']}")
+    assert get_response.status_code == 200
+    assert get_response.json()["qr_payload"] == {
+        "v": 1,
+        "pid": page["id"],
+        "cd": 7,
+    }
+    # Renderer was called with the data URI threaded through
+    # build_context — proves ADR-032 wiring.
+    assert len(mock_render["calls"]) == 1
+    call = mock_render["calls"][0]
+    assert "qr_data_uri" in call
+    assert isinstance(call["qr_data_uri"], str)
+    assert call["qr_data_uri"].startswith("data:image/png;base64,")
+
+
+@pytest.mark.asyncio
+async def test_rerender_overwrites_qr_payload_deterministically(
+    client: AsyncClient,
+    mock_render: dict[str, Any],
+) -> None:
+    """Re-render emits the same qr_payload bytes (deterministic) but bumps rendered_at."""
+
+    tpl = await _create_template(client)
+    ch = await _create_challenge(client)
+    page = await _create_page(
+        client,
+        ch["id"],
+        tpl["id"],
+        challenge_day=3,
+    )
+
+    first = await client.post(f"/api/v1/pages/{page['id']}/render")
+    assert first.status_code == 200
+    first_body = first.json()
+    first_payload = first_body["qr_payload"]
+    first_rendered_at = first_body["rendered_at"]
+
+    second = await client.post(f"/api/v1/pages/{page['id']}/render")
+    assert second.status_code == 200
+    second_body = second.json()
+
+    # Same page_id + same challenge_day → byte-equal payload (ADR-030
+    # determinism).
+    assert second_body["qr_payload"] == first_payload
+    assert second_body["qr_payload"] == {
+        "v": 1,
+        "pid": page["id"],
+        "cd": 3,
+    }
+    # But rendered_at is re-stamped.
+    assert second_body["rendered_at"] >= first_rendered_at
+    # Renderer invoked twice, both with the same data URI.
+    assert len(mock_render["calls"]) == 2
+    assert (
+        mock_render["calls"][0]["qr_data_uri"]
+        == mock_render["calls"][1]["qr_data_uri"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_render_failure_preserves_prior_qr_payload(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    mock_render: dict[str, Any],
+) -> None:
+    """If render raises AFTER a successful prior render, qr_payload stays at prior value."""
+
+    tpl = await _create_template(client)
+    ch = await _create_challenge(client)
+    page = await _create_page(
+        client,
+        ch["id"],
+        tpl["id"],
+        challenge_day=5,
+    )
+
+    # First render — populates qr_payload.
+    first = await client.post(f"/api/v1/pages/{page['id']}/render")
+    assert first.status_code == 200
+    original_payload = first.json()["qr_payload"]
+    assert original_payload == {
+        "v": 1,
+        "pid": page["id"],
+        "cd": 5,
+    }
+
+    # Swap the renderer for a boom — mocking at the router usage site
+    # per spec #479 (testing-strategy). Mocking the source module
+    # (daymark_pdf_engine.io) would miss the router's local binding.
+    def _boom(**_: Any) -> Path:
+        raise RuntimeError("weasyprint exploded mid-rerender")
+
+    monkeypatch.setattr(
+        "daymark_api.routers.pages.render_page_to_path",
+        _boom,
+    )
+
+    second = await client.post(f"/api/v1/pages/{page['id']}/render")
+    assert second.status_code == 500
+    assert second.json() == {"detail": "Rendering failed"}
+
+    # DB row still carries the ORIGINAL payload — no mutation on
+    # failure (risk #4 from design render-orchestration).
+    get_response = await client.get(f"/api/v1/pages/{page['id']}")
+    assert get_response.status_code == 200
+    refetched = get_response.json()
+    assert refetched["qr_payload"] == original_payload
+
+
+@pytest.mark.asyncio
+async def test_render_failure_on_never_rendered_leaves_qr_payload_null(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    pdf_root: Path,
+) -> None:
+    """Render failure on a fresh page leaves qr_payload = null in the DB."""
+
+    def _boom(**_: Any) -> Path:
+        raise RuntimeError("weasyprint exploded")
+
+    monkeypatch.setattr(
+        "daymark_api.routers.pages.render_page_to_path",
+        _boom,
+    )
+
+    tpl = await _create_template(client)
+    ch = await _create_challenge(client)
+    page = await _create_page(client, ch["id"], tpl["id"])
+
+    assert page["qr_payload"] is None
+
+    response = await client.post(f"/api/v1/pages/{page['id']}/render")
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Rendering failed"}
+
+    # qr_payload stays null — nothing was committed, no dirty state
+    # on the session (we assign page.qr_payload AFTER render succeeds).
+    get_response = await client.get(f"/api/v1/pages/{page['id']}")
+    assert get_response.status_code == 200
+    refetched = get_response.json()
+    assert refetched["qr_payload"] is None
+    assert refetched["pdf_file_path"] is None
+    assert refetched["rendered_at"] is None
+
+
+# ---------------------------------------------------------------------------
 # Smoke tests — real WeasyPrint (≤2 per spec testing-b)
 # ---------------------------------------------------------------------------
 

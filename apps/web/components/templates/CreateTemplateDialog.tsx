@@ -35,6 +35,7 @@ import {
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -52,6 +53,8 @@ import { useCreateTemplate } from '@/lib/api/hooks/useTemplateMutations';
 import {
   LANGUAGES,
   PAPER_SIZES,
+  PDF_VARIANTS,
+  PDF_VARIANT_LABELS,
   templateCreateSchema,
   type TemplateCreateInput,
 } from '@/lib/schemas/template';
@@ -74,6 +77,7 @@ export function CreateTemplateDialog({ trigger }: Props) {
       subtitle: '',
       paper_size: 'A4',
       language: 'es',
+      pdf_variant: 'default',
     },
   });
 
@@ -86,6 +90,8 @@ export function CreateTemplateDialog({ trigger }: Props) {
       subtitle: values.subtitle?.length ? values.subtitle : null,
       paper_size: values.paper_size,
       language: values.language,
+      // Always provided via defaultValues; the form never lets it be undefined.
+      pdf_variant: values.pdf_variant ?? 'default',
     };
     try {
       const created = await createTemplate.mutateAsync(payload);
@@ -229,6 +235,51 @@ export function CreateTemplateDialog({ trigger }: Props) {
                 )}
               />
             </div>
+
+            {/*
+              PDF design variant — picks which CSS template the renderer uses.
+              Two-line items so the long descriptions don't blow out the
+              SelectTrigger width on the trigger preview (which only shows
+              the label via SelectValue).
+            */}
+            <FormField
+              control={form.control}
+              name="pdf_variant"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>PDF design</FormLabel>
+                  <Select
+                    value={field.value ?? 'default'}
+                    onValueChange={field.onChange}
+                  >
+                    <FormControl>
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      {PDF_VARIANTS.map((variant) => {
+                        const meta = PDF_VARIANT_LABELS[variant];
+                        return (
+                          <SelectItem key={variant} value={variant}>
+                            <div className="flex flex-col gap-0.5 py-0.5">
+                              <span className="font-medium">{meta.label}</span>
+                              <span className="text-xs text-muted-foreground">
+                                {meta.description}
+                              </span>
+                            </div>
+                          </SelectItem>
+                        );
+                      })}
+                    </SelectContent>
+                  </Select>
+                  <FormDescription>
+                    Affects the printable PDF style. Can be changed later.
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
 
             <DialogFooter>
               <Button

@@ -3,6 +3,27 @@ import { afterAll, afterEach } from 'vitest';
 import { setupServer } from 'msw/node';
 import { handlers } from '@/lib/api/__tests__/handlers';
 
+// Radix UI primitives (Select, DropdownMenu, …) call PointerEvent APIs that
+// jsdom doesn't implement. Stubbing these on the Element prototype lets the
+// Radix Select trigger open in tests. Without them, opening the dropdown
+// throws "hasPointerCapture is not a function" before user-event can click
+// any option. These polyfills are no-ops in real browsers (unaffected paths)
+// because the prototype already has the methods.
+if (typeof window !== 'undefined') {
+  if (!Element.prototype.hasPointerCapture) {
+    Element.prototype.hasPointerCapture = () => false;
+  }
+  if (!Element.prototype.releasePointerCapture) {
+    Element.prototype.releasePointerCapture = () => {};
+  }
+  if (!Element.prototype.setPointerCapture) {
+    Element.prototype.setPointerCapture = () => {};
+  }
+  if (!Element.prototype.scrollIntoView) {
+    Element.prototype.scrollIntoView = () => {};
+  }
+}
+
 // jsdom 25 + Node 20 gotcha: jsdom's `window.location.origin === 'http://localhost'`
 // but Node's global `Request` (undici) does NOT resolve relative URLs against
 // any window — it requires absolute URLs. openapi-fetch is configured with

@@ -32,9 +32,17 @@ export const handlers = [
     }),
   ),
   http.post('/api/v1/templates', async ({ request }) => {
-    const body = (await request.json()) as { name: string };
+    const body = (await request.json()) as {
+      name: string;
+      pdf_variant?: string;
+    };
     return HttpResponse.json(
-      { id: 'new-tpl', name: body.name, version: 1 },
+      {
+        id: 'new-tpl',
+        name: body.name,
+        version: 1,
+        pdf_variant: body.pdf_variant ?? 'default',
+      },
       { status: 201 },
     );
   }),

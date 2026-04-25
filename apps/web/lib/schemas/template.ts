@@ -22,6 +22,36 @@ import { z } from 'zod';
 export const PAPER_SIZES = ['A4', 'Letter'] as const;
 export const LANGUAGES = ['es', 'en'] as const;
 
+// PDF design variants (M9 / migration 0007). The server enum is closed at
+// {default, corporate, elegant}; the create form picks one and the renderer
+// dispatches to a per-variant CSS template. Adding a fourth variant is a
+// migration + CSS file + this constant.
+export const PDF_VARIANTS = ['default', 'corporate', 'elegant'] as const;
+export type PdfVariant = (typeof PDF_VARIANTS)[number];
+
+// Labels + short descriptions surfaced in the variant Select. Keep them
+// product-side copy: anything user-visible lives here so a designer can edit
+// without touching component code.
+export const PDF_VARIANT_LABELS: Record<
+  PdfVariant,
+  { label: string; description: string }
+> = {
+  default: {
+    label: 'Default',
+    description: 'Editorial sans-serif with teal accent — clean and modern.',
+  },
+  corporate: {
+    label: 'Corporate',
+    description:
+      'Formal navy palette with banded day, zebra rows, and right-aligned dates.',
+  },
+  elegant: {
+    label: 'Elegant',
+    description:
+      'Refined serif title with bordeaux accent and decorative ornament between sections.',
+  },
+};
+
 export const templateCreateSchema = z.object({
   name: z
     .string()
@@ -44,6 +74,10 @@ export const templateCreateSchema = z.object({
   // generic under @hookform/resolvers v5.)
   paper_size: z.enum(PAPER_SIZES),
   language: z.enum(LANGUAGES),
+  // Optional at the schema level so callers can omit it (server defaults to
+  // 'default'), but the create form always sends one explicitly via its
+  // `defaultValues` — same pattern as paper_size / language.
+  pdf_variant: z.enum(PDF_VARIANTS).optional(),
 });
 
 export type TemplateCreateInput = z.infer<typeof templateCreateSchema>;
@@ -76,6 +110,7 @@ export const templateUpdateSchema = z.object({
     .optional(),
   paper_size: z.enum(PAPER_SIZES).optional(),
   language: z.enum(LANGUAGES).optional(),
+  pdf_variant: z.enum(PDF_VARIANTS).optional(),
 });
 
 export type TemplateUpdateInput = z.infer<typeof templateUpdateSchema>;

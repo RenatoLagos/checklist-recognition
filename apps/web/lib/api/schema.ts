@@ -1654,6 +1654,12 @@ export interface components {
             layout_config?: {
                 [key: string]: unknown;
             };
+            /**
+             * Pdf Variant
+             * @default default
+             * @enum {string}
+             */
+            pdf_variant: "default" | "corporate" | "elegant";
         };
         /**
          * TemplateItemCreate
@@ -1898,6 +1904,11 @@ export interface components {
             /** Is Active */
             is_active: boolean;
             /**
+             * Pdf Variant
+             * @enum {string}
+             */
+            pdf_variant: "default" | "corporate" | "elegant";
+            /**
              * Created At
              * Format: date-time
              */
@@ -1952,6 +1963,8 @@ export interface components {
             } | null;
             /** Is Active */
             is_active?: boolean | null;
+            /** Pdf Variant */
+            pdf_variant?: ("default" | "corporate" | "elegant") | null;
         };
         /** ValidationError */
         ValidationError: {

@@ -46,9 +46,22 @@ import { api } from '@/lib/api/client';
 import { normalizeApiError } from '@/lib/api/errors';
 import { keys } from '@/lib/api/queryKeys';
 import type { components } from '@/lib/api/schema';
+import { type PdfVariant } from '@/lib/schemas/template';
 
 type PageInstanceCreateBody = components['schemas']['PageInstanceCreate'];
 type PageInstanceRead = components['schemas']['PageInstanceRead'];
+
+/**
+ * Variables for {@link useRenderPage}. The `variant` is the variant the user
+ * picked in {@link PdfVariantPickerDialog}; the server persists the choice
+ * back onto the template row so the picker opens highlighted on the
+ * previous choice next time. Omit / pass `undefined` to fall back to the
+ * template's persisted variant (legacy behavior — what the old "no body"
+ * POST did).
+ */
+export type RenderPageVariables = {
+  variant?: PdfVariant;
+};
 
 /**
  * POST /api/v1/challenges/{challenge_id}/pages.
@@ -113,11 +126,24 @@ export function useCreatePage(challengeId: string) {
 export function useRenderPage(pageId: string, challengeId: string) {
   const queryClient = useQueryClient();
 
-  return useMutation<PageInstanceRead, Error, void>({
-    mutationFn: async () => {
+  return useMutation<PageInstanceRead, Error, RenderPageVariables | void>({
+    mutationFn: async (variables) => {
+      // The render endpoint accepts an OPTIONAL body (Phase 4 / picker
+      // rework). When the picker hands us a variant we forward it as
+      // ``{pdf_variant: ...}``; when the caller omits it (legacy callers)
+      // we send NO body so the server falls back to template.pdf_variant.
+      // The openapi-fetch client treats an absent body field correctly —
+      // FastAPI's ``Body(default_factory=PageRenderRequest)`` defaults to
+      // an empty model, which resolves to the same legacy semantics.
+      const variant = variables?.variant;
       const { data, error } = await api.POST(
         '/api/v1/pages/{page_id}/render',
-        { params: { path: { page_id: pageId } } },
+        {
+          params: { path: { page_id: pageId } },
+          ...(variant
+            ? { body: { pdf_variant: variant } }
+            : { body: {} }),
+        },
       );
       if (error || !data) {
         throw new Error(normalizeApiError(error));

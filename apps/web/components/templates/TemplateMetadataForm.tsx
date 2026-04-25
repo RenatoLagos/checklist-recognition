@@ -14,6 +14,13 @@
 //   - mutation.mutateAsync → toast + invalidation happens inside the hook.
 //   - On success we call form.reset(values) so `isDirty` flips back to false
 //     and the Save button re-disables until the user edits again.
+//
+// PDF design variant — DELIBERATELY ABSENT from this form. The variant is
+// chosen at render time via PdfVariantPickerDialog (visual previews); the
+// render endpoint persists the choice back onto the template row so the
+// next render remembers it. The previous Select-based UX rendered the label
+// and description on top of each other inside the SelectTrigger and broke
+// the dialog.
 
 'use client';
 
@@ -24,7 +31,6 @@ import { Button } from '@/components/ui/button';
 import {
   Form,
   FormControl,
-  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -44,8 +50,6 @@ import type { components } from '@/lib/api/schema';
 import {
   LANGUAGES,
   PAPER_SIZES,
-  PDF_VARIANTS,
-  PDF_VARIANT_LABELS,
   templateUpdateSchema,
   type TemplateUpdateInput,
 } from '@/lib/schemas/template';
@@ -79,7 +83,6 @@ export function TemplateMetadataForm({ template }: Props) {
       subtitle: template.subtitle ?? '',
       paper_size: clampPaperSize(template.paper_size),
       language: template.language,
-      pdf_variant: template.pdf_variant,
     },
   });
 
@@ -94,7 +97,6 @@ export function TemplateMetadataForm({ template }: Props) {
         : null,
       paper_size: values.paper_size,
       language: values.language,
-      pdf_variant: values.pdf_variant,
     };
     try {
       await update.mutateAsync(body);
@@ -215,50 +217,6 @@ export function TemplateMetadataForm({ template }: Props) {
             )}
           />
         </div>
-
-        {/*
-          PDF variant — same control + copy as the create dialog. Switching it
-          flips formState.isDirty so the Save button enables.
-        */}
-        <FormField
-          control={form.control}
-          name="pdf_variant"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>PDF design</FormLabel>
-              <Select
-                value={field.value ?? 'default'}
-                onValueChange={field.onChange}
-              >
-                <FormControl>
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                </FormControl>
-                <SelectContent>
-                  {PDF_VARIANTS.map((variant) => {
-                    const meta = PDF_VARIANT_LABELS[variant];
-                    return (
-                      <SelectItem key={variant} value={variant}>
-                        <div className="flex flex-col gap-0.5 py-0.5">
-                          <span className="font-medium">{meta.label}</span>
-                          <span className="text-xs text-muted-foreground">
-                            {meta.description}
-                          </span>
-                        </div>
-                      </SelectItem>
-                    );
-                  })}
-                </SelectContent>
-              </Select>
-              <FormDescription>
-                Affects the printable PDF style. Re-render any existing pages
-                after changing this.
-              </FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
 
         <div className="flex items-center justify-end gap-2">
           <Button type="submit" disabled={disabled}>

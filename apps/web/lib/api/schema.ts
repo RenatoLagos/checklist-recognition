@@ -767,6 +767,11 @@ export interface paths {
          *
          *     Parameters:
          *         page_id: UUIDv7 of the page to render.
+         *         body: Optional :class:`PageRenderRequest`. The picker modal
+         *             sends ``{"pdf_variant": <chosen>}`` on every render. The
+         *             chosen variant is persisted onto ``template.pdf_variant``
+         *             so the picker opens highlighted on the previous choice next
+         *             time. Empty body falls back to ``template.pdf_variant``.
          *         current_user: Auth-resolved :class:`User`.
          *         session: Request-scoped :class:`AsyncSession`; committed on
          *             success.
@@ -1472,6 +1477,32 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /**
+         * PageRenderRequest
+         * @description Optional body for ``POST /api/v1/pages/{page_id}/render``.
+         *
+         *     The render endpoint is callable with NO BODY (legacy contract — the
+         *     M5 frontend POSTs without a body and the variant falls back to
+         *     ``template.pdf_variant``). Clients that want to override the variant
+         *     for a single render pass ``{"pdf_variant": "corporate"}``; the router
+         *     then ALSO persists the chosen variant onto the template row so the
+         *     next render remembers it (turning ``template.pdf_variant`` into a
+         *     "last-used" preference instead of a "form-set" choice).
+         *
+         *     ``StrictModel`` (``extra='forbid'``) keeps a forged ``user_id`` /
+         *     ``challenge_id`` from sneaking into the render path the same way it
+         *     does on every other write endpoint.
+         *
+         *     Attributes:
+         *         pdf_variant: Closed-set variant to render with. Optional —
+         *             ``None`` falls back to the template's persisted variant.
+         *             Validated by the Literal type at the wire (anything outside
+         *             ``{default, corporate, elegant}`` returns 422).
+         */
+        PageRenderRequest: {
+            /** Pdf Variant */
+            pdf_variant?: ("default" | "corporate" | "elegant") | null;
         };
         /**
          * ScanConfirmItem
@@ -2605,7 +2636,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PageRenderRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

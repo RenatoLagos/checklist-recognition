@@ -94,88 +94,13 @@ describe('CreateTemplateDialog', () => {
     expect(capturedBody).not.toBeNull();
     expect(capturedBody!.name).toBe('morning-routine');
     expect(capturedBody!.title).toBe('Morning routine');
-    // pdf_variant defaults to 'default' when the user doesn't touch the
-    // select — this is the contract that keeps ADR-019 compatible with
-    // existing flows that don't know variants exist.
+    // The form deliberately does NOT expose a variant picker — the user
+    // picks the design at render-time via PdfVariantPickerDialog. The
+    // dialog still sends ``pdf_variant: 'default'`` to satisfy the
+    // server's TemplateCreate wire contract; the user's real choice is
+    // applied later on every render and persisted back onto the
+    // template row by the API.
     expect(capturedBody!.pdf_variant).toBe('default');
     expect(pushMock).toHaveBeenCalledWith('/habits/tpl-new-1');
-  });
-
-  it('exposes all 3 PDF design variants in the Select', async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<CreateTemplateDialog />);
-
-    await user.click(screen.getByRole('button', { name: /new template/i }));
-
-    // Open the variant select. The trigger has the visible label "PDF design"
-    // tied via FormItem, and the value-display defaults to "Default".
-    const variantTrigger = await screen.findByRole('combobox', {
-      name: /pdf design/i,
-    });
-    await user.click(variantTrigger);
-
-    // Each option lives in a SelectContent listbox once opened. Match by
-    // accessible name (label text), which Radix flattens from the children.
-    expect(
-      await screen.findByRole('option', { name: /default/i }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('option', { name: /corporate/i }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('option', { name: /elegant/i }),
-    ).toBeInTheDocument();
-  });
-
-  it('submits with the selected pdf_variant when the user changes it', async () => {
-    pushMock.mockClear();
-    let capturedBody: Record<string, unknown> | null = null;
-
-    server.use(
-      http.post('http://localhost/api/v1/templates', async ({ request }) => {
-        capturedBody = (await request.json()) as Record<string, unknown>;
-        return HttpResponse.json(
-          {
-            id: 'tpl-corp-1',
-            name: capturedBody.name,
-            title: capturedBody.title,
-            subtitle: null,
-            version: 1,
-            paper_size: capturedBody.paper_size,
-            language: capturedBody.language,
-            layout_config: null,
-            pdf_variant: capturedBody.pdf_variant,
-            created_at: '2026-04-25T00:00:00Z',
-            updated_at: '2026-04-25T00:00:00Z',
-            is_active: true,
-          },
-          { status: 201 },
-        );
-      }),
-    );
-
-    const user = userEvent.setup();
-    renderWithProviders(<CreateTemplateDialog />);
-
-    await user.click(screen.getByRole('button', { name: /new template/i }));
-
-    await user.type(await screen.findByLabelText(/^name$/i), 'corp-routine');
-    await user.type(screen.getByLabelText(/^title$/i), 'Corp routine');
-
-    // Switch the variant to corporate.
-    await user.click(
-      await screen.findByRole('combobox', { name: /pdf design/i }),
-    );
-    await user.click(
-      await screen.findByRole('option', { name: /corporate/i }),
-    );
-
-    await user.click(screen.getByRole('button', { name: /^create$/i }));
-
-    await screen.findByRole('button', { name: /new template/i });
-
-    expect(capturedBody).not.toBeNull();
-    expect(capturedBody!.pdf_variant).toBe('corporate');
-    expect(pushMock).toHaveBeenCalledWith('/habits/tpl-corp-1');
   });
 });

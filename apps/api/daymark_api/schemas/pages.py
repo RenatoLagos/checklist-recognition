@@ -71,7 +71,7 @@ Design notes
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import Field
@@ -81,6 +81,15 @@ from daymark_api.schemas.common import (
     ReadModel,
     StrictModel,
 )
+
+
+# Closed set of PDF design variants — mirrors the DB CHECK constraint
+# ``ck_templates_pdf_variant`` and the ``daymark_pdf_engine.PDF_VARIANTS``
+# constant the renderer dispatches on. Repeated here as a Literal so the
+# OpenAPI schema emits a clean enum on the wire (instead of an opaque
+# imported alias). If a fourth variant ever ships, all three places update
+# in lockstep — the migration test catches drift.
+PdfVariant = Literal["default", "corporate", "elegant"]
 
 
 class PageInstanceCreate(StrictModel):
@@ -207,6 +216,31 @@ class PageInstanceRead(ReadModel):
     created_at: datetime
 
 
+class PageRenderRequest(StrictModel):
+    """Optional body for ``POST /api/v1/pages/{page_id}/render``.
+
+    The render endpoint is callable with NO BODY (legacy contract — the
+    M5 frontend POSTs without a body and the variant falls back to
+    ``template.pdf_variant``). Clients that want to override the variant
+    for a single render pass ``{"pdf_variant": "corporate"}``; the router
+    then ALSO persists the chosen variant onto the template row so the
+    next render remembers it (turning ``template.pdf_variant`` into a
+    "last-used" preference instead of a "form-set" choice).
+
+    ``StrictModel`` (``extra='forbid'``) keeps a forged ``user_id`` /
+    ``challenge_id`` from sneaking into the render path the same way it
+    does on every other write endpoint.
+
+    Attributes:
+        pdf_variant: Closed-set variant to render with. Optional —
+            ``None`` falls back to the template's persisted variant.
+            Validated by the Literal type at the wire (anything outside
+            ``{default, corporate, elegant}`` returns 422).
+    """
+
+    pdf_variant: PdfVariant | None = None
+
+
 class ItemResultUpsertRequest(StrictModel):
     """Request body for ``PUT /api/v1/pages/{page_id}/items/{template_item_id}``.
 
@@ -236,4 +270,6 @@ __all__ = [
     "ItemResultUpsertRequest",
     "PageInstanceCreate",
     "PageInstanceRead",
+    "PageRenderRequest",
+    "PdfVariant",
 ]

@@ -790,3 +790,97 @@ async def test_smoke_render_then_download_round_trip(
     assert download_response.headers["content-type"] == "application/pdf"
     assert download_response.content.startswith(b"%PDF-")
     assert len(download_response.content) > 1024
+
+
+# ---------------------------------------------------------------------------
+# POST /render — pdf_variant body override (Phase 4 picker rework)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_render_with_body_variant_uses_override_and_persists(
+    client: AsyncClient,
+    mock_render: dict[str, Any],
+) -> None:
+    """POST with ``{"pdf_variant": "corporate"}`` renders with that variant
+    AND writes it back onto the template row so the next render remembers
+    the choice.
+    """
+
+    tpl = await _create_template(client)
+    ch = await _create_challenge(client)
+    page = await _create_page(client, ch["id"], tpl["id"])
+
+    # Sanity: fresh templates start at 'default'.
+    assert tpl["pdf_variant"] == "default"
+
+    response = await client.post(
+        f"/api/v1/pages/{page['id']}/render",
+        json={"pdf_variant": "corporate"},
+    )
+
+    assert response.status_code == 200, response.text
+    # Renderer was called with variant=corporate (the picker override).
+    assert len(mock_render["calls"]) == 1
+    assert mock_render["calls"][0]["variant"] == "corporate"
+
+    # Template row was updated to remember the choice — the picker
+    # opens highlighted on this variant next time the user renders.
+    tpl_response = await client.get(f"/api/v1/templates/{tpl['id']}")
+    assert tpl_response.status_code == 200
+    assert tpl_response.json()["pdf_variant"] == "corporate"
+
+
+@pytest.mark.asyncio
+async def test_render_without_body_falls_back_to_template_variant(
+    client: AsyncClient,
+    mock_render: dict[str, Any],
+) -> None:
+    """POSTing /render with NO body uses the template's persisted variant
+    (legacy behavior). This is what existing M5 callers do — must keep
+    working after the picker rework.
+    """
+
+    tpl = await _create_template(client)
+    # Bump the template to elegant so the fallback isn't trivially 'default'.
+    patch = await client.patch(
+        f"/api/v1/templates/{tpl['id']}",
+        json={"pdf_variant": "elegant"},
+    )
+    assert patch.status_code == 200, patch.text
+    ch = await _create_challenge(client)
+    page = await _create_page(client, ch["id"], tpl["id"])
+
+    response = await client.post(f"/api/v1/pages/{page['id']}/render")
+
+    assert response.status_code == 200, response.text
+    # Renderer received the template's persisted variant — the body
+    # default_factory(PageRenderRequest) made body.pdf_variant=None,
+    # which falls through to template.pdf_variant.
+    assert len(mock_render["calls"]) == 1
+    assert mock_render["calls"][0]["variant"] == "elegant"
+
+    # Template variant unchanged (no override → no write-back).
+    tpl_response = await client.get(f"/api/v1/templates/{tpl['id']}")
+    assert tpl_response.json()["pdf_variant"] == "elegant"
+
+
+@pytest.mark.asyncio
+async def test_render_invalid_variant_returns_422(
+    client: AsyncClient,
+    mock_render: dict[str, Any],
+) -> None:
+    """An out-of-set variant on the body returns 422 without touching the renderer."""
+
+    tpl = await _create_template(client)
+    ch = await _create_challenge(client)
+    page = await _create_page(client, ch["id"], tpl["id"])
+
+    response = await client.post(
+        f"/api/v1/pages/{page['id']}/render",
+        json={"pdf_variant": "neon"},
+    )
+
+    assert response.status_code == 422
+    # Renderer was never called — schema validation rejected the payload.
+    assert mock_render["calls"] == []

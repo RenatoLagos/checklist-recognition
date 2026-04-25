@@ -1,113 +1,153 @@
 // PageRenderButton — one-click PDF generate / download on the page detail
-// screen (M5 Phase 4, tasks 4.3 + 4.4).
+// screen, with the M9 Phase 4 "pick the style at render time" flow.
 //
-// Two primary states, driven entirely by `page.pdf_file_path`:
+// Three button states, driven by `page.pdf_file_path`:
 //
 //   ┌───────────────────────┬────────────────────────────────────────────────┐
-//   │ pdf_file_path === null │ "Generate PDF"  → POST /pages/{id}/render     │
-//   │                       │ on success: sonner toast + cache invalidation │
-//   │                       │ — the button re-renders as "Download PDF"     │
-//   │                       │ because the refreshed page row now carries    │
-//   │                       │ a non-null pdf_file_path.                     │
+//   │ pdf_file_path === null │ "Generate PDF"  → opens PdfVariantPickerDialog│
+//   │                       │ — user picks a card → modal closes → mutation │
+//   │                       │ runs → on success the refreshed page row      │
+//   │                       │ carries pdf_file_path so the button flips to  │
+//   │                       │ "Download PDF" / "Change style".              │
 //   ├───────────────────────┼────────────────────────────────────────────────┤
 //   │ pdf_file_path != null │ "Download PDF" → window.open(/pdf, _blank)    │
-//   │                       │ + a small secondary "Regenerate" link that    │
-//   │                       │ re-invokes the mutation. On success the main  │
-//   │                       │ button stays "Download PDF" (page.pdf_file_path
-//   │                       │ was already non-null and stays non-null).     │
+//   │                       │ + "Change style" → re-opens picker → render  │
+//   │                       │ overwrites the file with the new variant.    │
 //   └───────────────────────┴────────────────────────────────────────────────┘
+//
+// ⚠️ POPUP-BLOCKER CONTRACT:
+//   `window.open` MUST be called SYNCHRONOUSLY from a user click handler.
+//   Any `await` between the click and the `window.open` breaks the
+//   "user gesture" chain and most browsers swallow the popup. So:
+//     - Download branch: synchronous `window.open` directly in the
+//       handler (no await before it).
+//     - Picker pick: we DO NOT auto-open the PDF after the render
+//       finishes. The button transitions to "Download PDF" via the
+//       refreshed React Query cache (D12 invalidation in usePageMutations),
+//       and the user clicks Download themselves — that click IS a fresh
+//       synchronous user gesture, so the popup-blocker is happy.
 //
 // ADR D11 — why window.open (not fetch→blob→createObjectURL):
 //   Same-origin request (Next rewrites /api/v1/* → api:8000), the server
-//   emits `Content-Disposition: inline; filename="<page_id>.pdf"`, so the
-//   browser opens the PDF in a new tab with a sensible suggested filename
-//   on the user's Save action. No memory churn, no URL.revokeObjectURL
-//   dance. `noopener,noreferrer` avoids the opener-window attack surface.
+//   emits ``Content-Disposition: inline; filename="<page_id>.pdf"``, so
+//   the browser opens the PDF in a new tab with a sensible suggested
+//   filename on the user's Save action. No memory churn, no
+//   URL.revokeObjectURL dance. ``noopener,noreferrer`` avoids the
+//   opener-window attack surface.
 //
-// Popup-blocker guardrail: `window.open` MUST be called synchronously
-// from the onClick handler. If we awaited any mutation first, the call
-// would no longer be considered a direct user gesture and most browsers
-// would block it. We therefore:
-//   - Call `window.open(...)` synchronously in the Download branch.
-//   - Do NOT auto-open the PDF after a successful render. The button
-//     simply flips to "Download PDF" and the user takes a second click.
-//   - The Regenerate link awaits the mutation but never calls
-//     window.open — it's a pure refresh of the server-side artifact.
-//
-// Per spec web-render-button-b: no modal, no new route, no frontend
-// unit tests in v1. Errors surface via the hook's sonner toast.
+// English copy ("Generate PDF" / "Download PDF" / "Change style") matches
+// the pre-existing button copy in this component (M5 was English). The
+// modal title + body text live inside PdfVariantPickerDialog and stay in
+// English for symmetry.
 
 'use client';
+
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { useRenderPage } from '@/lib/api/hooks/usePageMutations';
 import type { PageInstanceRead } from '@/lib/api/hooks/usePages';
+import { type PdfVariant } from '@/lib/schemas/template';
+
+import { PdfVariantPickerDialog } from './PdfVariantPickerDialog';
 
 type Props = {
   page: PageInstanceRead;
   challengeId: string;
+  /**
+   * The template's currently-persisted variant — used to highlight the
+   * matching card on modal open. The PageInstanceRead schema does NOT
+   * carry the template body, so the parent (page detail) must thread it
+   * through. Defaults to 'default' when undefined.
+   */
+  templateVariant?: PdfVariant;
 };
 
-export function PageRenderButton({ page, challengeId }: Props) {
+export function PageRenderButton({
+  page,
+  challengeId,
+  templateVariant,
+}: Props) {
+  const [pickerOpen, setPickerOpen] = useState(false);
   const renderMutation = useRenderPage(page.id, challengeId);
   const hasPdf = page.pdf_file_path != null;
 
   const downloadUrl = `/api/v1/pages/${page.id}/pdf`;
 
-  // GENERATE branch — fire the mutation; do NOT open the PDF after.
-  const handleGenerate = () => {
-    renderMutation.mutate();
-  };
-
-  // DOWNLOAD branch — open synchronously in a new tab. Must happen
-  // directly in the handler (no await) so the popup-blocker doesn't
-  // fire.
+  // Synchronous handler — popup-blocker safe (see ADR D11 / popup contract
+  // in the module header).
   const handleDownload = () => {
     window.open(downloadUrl, '_blank', 'noopener,noreferrer');
   };
 
-  // REGENERATE branch — fire the mutation; keep the Download button
-  // as-is afterwards. We do NOT auto-open the newly rendered PDF for
-  // the same popup-blocker reason as Generate.
-  const handleRegenerate = () => {
-    renderMutation.mutate();
+  const handleOpenPicker = () => {
+    setPickerOpen(true);
   };
 
-  if (!hasPdf) {
-    return (
-      <Button
-        type="button"
-        variant="default"
-        onClick={handleGenerate}
-        disabled={renderMutation.isPending}
-        aria-label="Generate PDF"
-      >
-        {renderMutation.isPending ? 'Generating…' : 'Generate PDF'}
-      </Button>
-    );
-  }
+  // Picker click handler. Closes the modal first, then awaits the render.
+  // We DELIBERATELY don't auto-open the PDF after success — that would
+  // trigger the popup-blocker because the click happened on the modal
+  // card, not on a button that opens a window. The user clicks
+  // "Download PDF" once the button transitions, which is a fresh
+  // user gesture that's popup-safe.
+  const handlePick = async (variant: PdfVariant) => {
+    setPickerOpen(false);
+    try {
+      await renderMutation.mutateAsync({ variant });
+      // On success: the React Query cache refresh in useRenderPage's
+      // onSuccess invalidates keys.pages.detail(pageId), which re-runs
+      // the parent's usePage query and feeds us a refreshed `page` prop
+      // with pdf_file_path set. The button reads `hasPdf` on the next
+      // render and flips to the "Download PDF" branch.
+    } catch {
+      // Hook already toasts via normalizeApiError — keep the modal closed
+      // and let the user retry from the (still-Generate) button.
+    }
+  };
 
   return (
-    <div className="flex items-center gap-2">
-      <Button
-        type="button"
-        variant="default"
-        onClick={handleDownload}
-        disabled={renderMutation.isPending}
-        aria-label="Download PDF"
-      >
-        Download PDF
-      </Button>
-      <Button
-        type="button"
-        variant="link"
-        size="sm"
-        onClick={handleRegenerate}
-        disabled={renderMutation.isPending}
-        aria-label="Regenerate PDF"
-      >
-        {renderMutation.isPending ? 'Regenerating…' : 'Regenerate'}
-      </Button>
-    </div>
+    <>
+      {!hasPdf ? (
+        <Button
+          type="button"
+          variant="default"
+          onClick={handleOpenPicker}
+          disabled={renderMutation.isPending}
+          aria-label="Generate PDF"
+        >
+          {renderMutation.isPending ? 'Generating…' : 'Generate PDF'}
+        </Button>
+      ) : (
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="default"
+            onClick={handleDownload}
+            disabled={renderMutation.isPending}
+            aria-label="Download PDF"
+          >
+            Download PDF
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleOpenPicker}
+            disabled={renderMutation.isPending}
+            aria-label="Change style"
+          >
+            {renderMutation.isPending ? 'Re-rendering…' : 'Change style'}
+          </Button>
+        </div>
+      )}
+
+      <PdfVariantPickerDialog
+        open={pickerOpen}
+        onOpenChange={setPickerOpen}
+        initialVariant={templateVariant ?? 'default'}
+        onPick={handlePick}
+        isPending={renderMutation.isPending}
+      />
+    </>
   );
 }

@@ -96,7 +96,7 @@ from daymark_pdf_engine import (
     qr_data_uri,
     render_page_to_path,
 )
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Response, status
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -118,6 +118,7 @@ from daymark_api.schemas.pages import (
     ItemResultUpsertRequest,
     PageInstanceCreate,
     PageInstanceRead,
+    PageRenderRequest,
 )
 
 logger = logging.getLogger(__name__)
@@ -440,6 +441,7 @@ async def delete_page(
 )
 async def render_page(
     page_id: UUID,
+    body: PageRenderRequest = Body(default_factory=PageRenderRequest),
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> PageInstanceRead:
@@ -472,6 +474,11 @@ async def render_page(
 
     Parameters:
         page_id: UUIDv7 of the page to render.
+        body: Optional :class:`PageRenderRequest`. The picker modal
+            sends ``{"pdf_variant": <chosen>}`` on every render. The
+            chosen variant is persisted onto ``template.pdf_variant``
+            so the picker opens highlighted on the previous choice next
+            time. Empty body falls back to ``template.pdf_variant``.
         current_user: Auth-resolved :class:`User`.
         session: Request-scoped :class:`AsyncSession`; committed on
             success.
@@ -500,6 +507,19 @@ async def render_page(
 
     page = await _fetch_page_or_404(session, current_user, page_id)
     template = await _fetch_template_for_render(session, current_user, page.template_id)
+
+    # Variant resolution (Phase 4 / picker rework). Order of precedence:
+    #   1. Explicit body override (the picker modal sends this every render)
+    #   2. Template's persisted ``pdf_variant`` (last-used preference)
+    #   3. Hardcoded ``"default"`` (paranoia — server_default 'default' on
+    #      the column means this branch is unreachable in practice)
+    #
+    # The chosen variant is also written back onto ``template.pdf_variant``
+    # AFTER the render commits (further down) so the picker opens
+    # highlighted on the user's last choice next time. This turns the
+    # column into a "remembered preference" rather than a "form-set"
+    # value, which is what the new UX needs.
+    chosen_variant = body.pdf_variant or template.pdf_variant or "default"
 
     render_items = [
         RenderItem(
@@ -534,7 +554,7 @@ async def render_page(
         final_path = render_page_to_path(
             page_id=page.id,
             pdf_root=PDF_ROOT,
-            variant=template.pdf_variant,  # type: ignore[arg-type]
+            variant=chosen_variant,  # type: ignore[arg-type]
             template_title=template.title,
             template_subtitle=template.subtitle,
             template_language=template.language,
@@ -565,6 +585,15 @@ async def render_page(
     page.pdf_file_path = str(final_path)
     page.rendered_at = datetime.now(tz=timezone.utc)
     page.qr_payload = qr_payload
+
+    # Persist the picker's choice back onto the template so the next
+    # render opens the modal highlighted on this variant. Only mutate
+    # when it actually changed — version-bumping triggers care about
+    # *real* updates and we don't want a spurious version bump for a
+    # no-op render. This intentionally lives ALONGSIDE the page mutation
+    # so a single transaction covers both.
+    if template.pdf_variant != chosen_variant:
+        template.pdf_variant = chosen_variant
 
     # M7 / ADR-041 — ROI emission. After the file lands and BEFORE the
     # commit, compute per-checkbox bboxes and assign them onto the

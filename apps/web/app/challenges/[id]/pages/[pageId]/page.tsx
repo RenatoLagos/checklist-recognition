@@ -212,8 +212,14 @@ export default function PageDetailPage() {
         </div>
         <div className="flex items-center gap-2">
           {/* PDF render/download — kept distinct from Delete (danger zone)
-              per tasks 4.4 guidance: render lives with header actions. */}
-          <PageRenderButton page={page} challengeId={challengeId} />
+              per tasks 4.4 guidance: render lives with header actions.
+              ``templateVariant`` is plumbed through so the picker modal
+              opens highlighted on the user's last-used variant. */}
+          <PageRenderButton
+            page={page}
+            challengeId={challengeId}
+            templateVariant={templateQuery.data?.pdf_variant ?? undefined}
+          />
           {/* M7 — scan-pipeline: only show when the page has been rendered
               (the QR has to be on a printed page for the scan to find it).
               Pre-render scans always fail with `qr_unknown_page`, so we

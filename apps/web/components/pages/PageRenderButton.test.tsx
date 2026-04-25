@@ -1,14 +1,13 @@
-// Component test — PageRenderButton.
+// Component test — PageRenderButton (Phase 4: picker modal at render time).
 //
-// Three states:
-//   1. pdf_file_path === null → button label is "Generate PDF".
-//   2. pdf_file_path != null  → button label is "Download PDF" (+ a
-//      Regenerate link). Don't click it: that would open a real
-//      `window.open` and we have no need to assert that here.
-//   3. Click on Generate → MSW POST /pages/:id/render handler is hit. We
-//      do NOT assert the button flips to Download — the parent component
-//      owns that state via React Query refetch, which isn't exercised by
-//      this isolated unit test (page prop is static).
+// Three states + the picker:
+//   1. pdf_file_path === null → "Generate PDF" button. Click opens the
+//      PdfVariantPickerDialog.
+//   2. pdf_file_path != null  → "Download PDF" + "Change style". Don't
+//      click Download (would call window.open and we have no need to
+//      assert that here). Click "Change style" → picker opens.
+//   3. Picker click on a card → mutation fires with `{pdf_variant: ...}`
+//      against the MSW POST /pages/:id/render handler.
 
 import { describe, it, expect } from 'vitest';
 import { http, HttpResponse } from 'msw';
@@ -47,7 +46,7 @@ describe('PageRenderButton', () => {
     expect(screen.getByRole('button', { name: /generate pdf/i })).toBeInTheDocument();
   });
 
-  it('renders "Download PDF" when pdf_file_path is set', () => {
+  it('renders "Download PDF" and "Change style" when pdf_file_path is set', () => {
     renderWithProviders(
       <PageRenderButton
         page={makePage({ pdf_file_path: '/storage/page.pdf' })}
@@ -55,14 +54,69 @@ describe('PageRenderButton', () => {
       />,
     );
     expect(screen.getByRole('button', { name: /download pdf/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /change style/i })).toBeInTheDocument();
   });
 
-  it('fires the render mutation on Generate click', async () => {
-    let hitCount = 0;
+  it('opens the picker dialog on Generate PDF click', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <PageRenderButton page={makePage({ pdf_file_path: null })} challengeId={CHALLENGE_ID} />,
+    );
+
+    // Picker is closed initially — its title is not in the DOM.
+    expect(
+      screen.queryByRole('heading', { name: /choose pdf style/i }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /generate pdf/i }));
+
+    // Modal opens — heading + 3 variant buttons (each ARIA-labelled).
+    expect(
+      await screen.findByRole('heading', { name: /choose pdf style/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /choose default style/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /choose corporate style/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /choose elegant style/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('opens the picker on Change style click when a PDF already exists', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <PageRenderButton
+        page={makePage({ pdf_file_path: '/storage/page.pdf' })}
+        challengeId={CHALLENGE_ID}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: /change style/i }));
+
+    expect(
+      await screen.findByRole('heading', { name: /choose pdf style/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('fires the render mutation with the picked variant', async () => {
+    const captured: Array<Record<string, unknown> | null> = [];
     server.use(
-      http.post(`http://localhost/api/v1/pages/${PAGE_ID}/render`, () => {
-        hitCount += 1;
-        return HttpResponse.json(makePage({ pdf_file_path: `/storage/${PAGE_ID}.pdf` }));
+      http.post(`http://localhost/api/v1/pages/${PAGE_ID}/render`, async ({ request }) => {
+        // The body may be empty or carry pdf_variant — record it so the
+        // assertion can prove the picker threaded the variant through.
+        let body: Record<string, unknown> | null = null;
+        try {
+          body = (await request.json()) as Record<string, unknown>;
+        } catch {
+          body = null;
+        }
+        captured.push(body);
+        return HttpResponse.json(
+          makePage({ pdf_file_path: `/storage/${PAGE_ID}.pdf` }),
+        );
       }),
     );
 
@@ -72,13 +126,14 @@ describe('PageRenderButton', () => {
     );
 
     await user.click(screen.getByRole('button', { name: /generate pdf/i }));
+    await user.click(
+      await screen.findByRole('button', { name: /choose corporate style/i }),
+    );
 
-    // Poll briefly for MSW to settle. The mutation runs async; once hitCount
-    // ticks, we know the network call was made.
-    await screen.findByRole('button', { name: /generate pdf/i });
     // Give the mutation a microtask tick to resolve.
     await new Promise((r) => setTimeout(r, 50));
 
-    expect(hitCount).toBe(1);
+    expect(captured.length).toBe(1);
+    expect(captured[0]).toEqual({ pdf_variant: 'corporate' });
   });
 });

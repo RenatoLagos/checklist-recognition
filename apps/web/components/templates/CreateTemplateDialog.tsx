@@ -14,6 +14,14 @@
 // Shape note: the dialog OWNS its own open state so callers don't have to
 // wire it. If a page wants programmatic control it can swap to a controlled
 // variant later. For Phase 2 the uncontrolled variant is enough.
+//
+// PDF design variant — DELIBERATELY ABSENT from this form. The variant is
+// picked at DOWNLOAD TIME via PdfVariantPickerDialog (a modal with three
+// visual previews) so the user can see the styles before choosing. The
+// previous Select-based UX was reverted because it rendered the label and
+// description on top of each other inside the SelectTrigger and broke the
+// dialog layout. The server still accepts ``pdf_variant`` on POST/PATCH —
+// the modal writes it back via the render endpoint.
 
 'use client';
 
@@ -35,7 +43,6 @@ import {
 import {
   Form,
   FormControl,
-  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -53,8 +60,6 @@ import { useCreateTemplate } from '@/lib/api/hooks/useTemplateMutations';
 import {
   LANGUAGES,
   PAPER_SIZES,
-  PDF_VARIANTS,
-  PDF_VARIANT_LABELS,
   templateCreateSchema,
   type TemplateCreateInput,
 } from '@/lib/schemas/template';
@@ -77,21 +82,27 @@ export function CreateTemplateDialog({ trigger }: Props) {
       subtitle: '',
       paper_size: 'A4',
       language: 'es',
-      pdf_variant: 'default',
     },
   });
 
   const onSubmit: SubmitHandler<TemplateCreateInput> = async (values) => {
     // Trim optional subtitle to undefined so we don't send empty strings
     // the server would persist as literal "".
+    //
+    // ``pdf_variant`` is fixed to 'default' here: the form deliberately
+    // does NOT expose a variant picker (Phase 4 UX rework — variants are
+    // chosen at render time via PdfVariantPickerDialog, not at template
+    // creation). The server's TemplateCreate schema requires the field
+    // even though it has a server-side default, so we send the safe
+    // default to satisfy the wire contract — the user can later override
+    // it on every render via the picker.
     const payload = {
       name: values.name,
       title: values.title,
       subtitle: values.subtitle?.length ? values.subtitle : null,
       paper_size: values.paper_size,
       language: values.language,
-      // Always provided via defaultValues; the form never lets it be undefined.
-      pdf_variant: values.pdf_variant ?? 'default',
+      pdf_variant: 'default' as const,
     };
     try {
       const created = await createTemplate.mutateAsync(payload);
@@ -235,51 +246,6 @@ export function CreateTemplateDialog({ trigger }: Props) {
                 )}
               />
             </div>
-
-            {/*
-              PDF design variant — picks which CSS template the renderer uses.
-              Two-line items so the long descriptions don't blow out the
-              SelectTrigger width on the trigger preview (which only shows
-              the label via SelectValue).
-            */}
-            <FormField
-              control={form.control}
-              name="pdf_variant"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>PDF design</FormLabel>
-                  <Select
-                    value={field.value ?? 'default'}
-                    onValueChange={field.onChange}
-                  >
-                    <FormControl>
-                      <SelectTrigger className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      {PDF_VARIANTS.map((variant) => {
-                        const meta = PDF_VARIANT_LABELS[variant];
-                        return (
-                          <SelectItem key={variant} value={variant}>
-                            <div className="flex flex-col gap-0.5 py-0.5">
-                              <span className="font-medium">{meta.label}</span>
-                              <span className="text-xs text-muted-foreground">
-                                {meta.description}
-                              </span>
-                            </div>
-                          </SelectItem>
-                        );
-                      })}
-                    </SelectContent>
-                  </Select>
-                  <FormDescription>
-                    Affects the printable PDF style. Can be changed later.
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
 
             <DialogFooter>
               <Button

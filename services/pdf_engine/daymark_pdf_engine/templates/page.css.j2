@@ -155,6 +155,8 @@ body {
 
 .item-label {
   flex: 1;
+  font-size: 12pt;
+  line-height: 1.2;
   letter-spacing: 0;
 }
 
@@ -173,6 +175,12 @@ body {
   border: 0.75pt solid #1a1a1a;
   border-radius: 0.5mm;
   box-sizing: border-box;
+  /* Push to right edge of the flex row — defensive against any
+   * WeasyPrint flex quirk where ``.item-label { flex: 1 }`` alone
+   * doesn't stretch the container to the available width.
+   * ``margin-left: auto`` reliably right-aligns the checkbox. */
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 /* ---- Footer ---- */

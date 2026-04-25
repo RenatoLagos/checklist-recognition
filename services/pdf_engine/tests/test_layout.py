@@ -36,13 +36,17 @@ def test_layout_singleton_is_page_layout_instance() -> None:
     assert isinstance(LAYOUT, PageLayout)
 
 
-def test_layout_phase2_values() -> None:
-    """Phase 2 polish bumps checkbox/row size + drops items_heading band.
+def test_layout_phase3_values() -> None:
+    """Phase 3 polish: bigger labels (12pt) + correct row height (10mm).
 
     Phase 1 baseline: checkbox 4.5mm, row 7.5mm, items_heading 7.5mm.
-    Phase 2 bump: checkbox 5.0mm (easier to mark by hand), row 9.0mm
-    (more breathing room), items_heading 2.0mm (the ``<h2>`` is gone;
-    a thin rule above ``.items`` replaces it).
+    Phase 2 bump: checkbox 5.0mm, row 9.0mm, items_heading 2.0mm.
+    Phase 3 fix: row_height 9.0 → 10.0 — Phase 2's 9mm understated the
+    physical row by ~1mm (5mm checkbox + 5mm padding = 10mm), causing
+    ROI bbox y values to drift below the actual checkbox by ~1mm × N
+    at row N. With label bumped to 12pt + line-height 1.2 ≈ 5.08mm,
+    label-side and checkbox-side both ≈ 10mm — row height now matches
+    physical reality.
 
     A failing assertion here is the canary for the next visual-style
     bump — updating the expected value is intentional and pairs with
@@ -57,7 +61,7 @@ def test_layout_phase2_values() -> None:
     assert LAYOUT.qr_size_mm == 30.0
     assert LAYOUT.meta_height_mm == 23.0
     assert LAYOUT.items_heading_height_mm == 2.0
-    assert LAYOUT.item_row_height_mm == 9.0
+    assert LAYOUT.item_row_height_mm == 10.0
     assert LAYOUT.checkbox_size_mm == 5.0
 
 

@@ -78,10 +78,13 @@ class PageLayout:
 
     # Per-item row: ``.item li`` carries 2.5mm top + 2.5mm bottom
     # padding around a flex row whose height tracks the tallest child.
-    # Phase 2: the checkbox grows to 5mm, label gets line-height 1.45,
-    # and padding bumps to 2.5mm — the contributing row height in the
-    # vertical stack is 9mm.
-    item_row_height_mm: float = 9.0
+    # Phase 3 (label-bigger fix): label runs at 12pt with line-height
+    # 1.2 ≈ 5.08mm; checkbox is 5mm; padding contributes 5mm. The
+    # taller side wins → row ≈ 10mm. Setting this to 10.0 (vs Phase-2's
+    # 9.0) re-aligns ROI bbox y values with the physical page so scan
+    # classification crops the correct row band — without this the
+    # bbox at row N drifts ~1mm × N below the actual checkbox.
+    item_row_height_mm: float = 10.0
 
     # Checkbox geometry — ``.placeholder.checkbox``: 5mm square (Phase 2
     # bump from 4.5mm so it's easier to mark by hand). Sits at the

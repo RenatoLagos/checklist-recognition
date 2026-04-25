@@ -55,6 +55,11 @@ _M2_ROUTES: list[tuple[str, set[str]]] = [
     # tag (no new tag) so Swagger groups them with the CRUD routes.
     ("/api/v1/pages/{page_id}/render", {"post"}),
     ("/api/v1/pages/{page_id}/pdf", {"get"}),
+    # M7 — scans domain. Three endpoints under the new ``scans`` tag:
+    # multipart upload (POST), polling (GET), user-confirm (PATCH).
+    ("/api/v1/scans", {"post"}),
+    ("/api/v1/scans/{scan_id}", {"get"}),
+    ("/api/v1/scans/{scan_id}/confirm", {"patch"}),
 ]
 """Canonical (path, {methods}) pairs for every route M2 ships.
 
@@ -64,7 +69,7 @@ renamed, or has its method set narrowed. Keeping this list small and
 flat makes failures obvious: the diff names the missing path.
 """
 
-_ALLOWED_TAGS: set[str] = {"v1", "templates", "challenges", "pages"}
+_ALLOWED_TAGS: set[str] = {"v1", "templates", "challenges", "pages", "scans"}
 """Tags every operation MUST declare at least one of.
 
 ``v1`` covers the health + me endpoints mounted directly on the

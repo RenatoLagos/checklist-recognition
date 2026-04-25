@@ -38,7 +38,13 @@ class Scan(Base, UUIDPrimaryKey, CreatedAtMixin):
         page_instance_id: FK to :class:`PageInstance`. ``ON DELETE
             RESTRICT`` — scans are evidence; losing the source page
             without resolving its scans first would produce orphaned
-            JSON blobs we can't map back to reality.
+            JSON blobs we can't map back to reality. Nullable from
+            migration 0005 (M7 Phase 3): the upload endpoint inserts a
+            row BEFORE the QR is decoded, so the column carries NULL
+            until the BackgroundTask resolves the page_id. Pre-
+            resolution rows are scoped by ``uploaded_by_user_id``;
+            post-resolution rows are scoped via the standard
+            ``challenges.user_id`` JOIN.
         uploaded_by_user_id: FK to :class:`User`. ``ON DELETE
             RESTRICT`` (M7 / ADR-038) — scans are PII-bearing; the user
             row that owns them cannot vanish out from under them.
@@ -69,10 +75,14 @@ class Scan(Base, UUIDPrimaryKey, CreatedAtMixin):
         ),
     )
 
-    page_instance_id: Mapped["uuid.UUID"] = mapped_column(
+    # Nullable from migration 0005 (M7 Phase 3): the BackgroundTask
+    # decodes the QR AFTER the row is inserted, so the resolved page_id
+    # is NULL between the upload's 202 response and the task completing.
+    # See `cross-user-guardrails-b` for the auth implications.
+    page_instance_id: Mapped["uuid.UUID | None"] = mapped_column(
         PgUUID(as_uuid=True),
         ForeignKey("page_instances.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
     )
     # M7 / migration 0004 — every scan attributable to its uploader.
     # Not nullable because the upload endpoint that creates scan rows
@@ -99,7 +109,7 @@ class Scan(Base, UUIDPrimaryKey, CreatedAtMixin):
         nullable=True,
     )
 
-    page_instance: Mapped["PageInstance"] = relationship(
+    page_instance: Mapped["PageInstance | None"] = relationship(
         "PageInstance",
         back_populates="scans",
     )

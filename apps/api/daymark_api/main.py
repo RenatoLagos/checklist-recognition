@@ -51,6 +51,7 @@ from daymark_api.routers.pages import (
     challenges_pages_router,
     pages_router,
 )
+from daymark_api.routers.scans import SCAN_ROOT, scans_router
 from daymark_api.routers.templates import router as templates_router
 
 logger = logging.getLogger(__name__)
@@ -90,6 +91,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # the one that surfaces the 500 if a request actually arrives.
         logger.warning(
             "Failed to ensure PDF_ROOT=%s exists: %s", PDF_ROOT, exc,
+        )
+
+    # M7 Phase 3: same belt-and-braces idempotent mkdir for the scans
+    # storage dir. The upload endpoint also calls ``mkdir`` lazily, but
+    # creating it once at boot avoids the rare race where the first
+    # multipart POST hits a fresh container.
+    try:
+        SCAN_ROOT.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.warning(
+            "Failed to ensure SCAN_ROOT=%s exists: %s", SCAN_ROOT, exc,
         )
 
     async with AsyncSessionLocal() as session:
@@ -205,5 +217,9 @@ v1_router.include_router(challenges_router)
 # groups them together.
 v1_router.include_router(challenges_pages_router)
 v1_router.include_router(pages_router)
+# M7 — scans domain. Single router (not split like pages) because the
+# scan resource has no parent in the URL hierarchy: uploads carry their
+# own QR identification and the FE polls /scans/{id} directly.
+v1_router.include_router(scans_router)
 
 app.include_router(v1_router)

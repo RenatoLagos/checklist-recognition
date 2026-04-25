@@ -126,6 +126,7 @@ async def test_alembic_head_is_at_least_0003(async_engine: AsyncEngine) -> None:
     valid_heads_at_or_above_0003 = {
         "0003_page_instance_rendered_at",
         "0004_scans_uploaded_by_user_id",
+        "0005_scans_page_inst_nullable",
     }
     assert version in valid_heads_at_or_above_0003, (
         f"Alembic head is {version!r}; expected one of "

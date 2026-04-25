@@ -64,16 +64,26 @@ export function PdfVariantPickerDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/*
-        max-w-5xl gives ~1024px of horizontal real estate, enough for three
-        ~320px-wide thumbnails plus padding. The default DialogContent is
-        sm:max-w-sm which crushes the previews; 3xl was a first pass but
-        still left the cards too small to read the QR / Day-of-total /
-        ornament details that distinguish the variants. 5xl is the sweet
-        spot before the modal feels like a route page.
+        IMPORTANT — sm: prefix is load-bearing. The shadcn DialogContent
+        has `sm:max-w-sm` baked into its base classes; an unprefixed
+        `max-w-Xxl` does NOT override it because tailwind-merge treats
+        responsive scopes independently and the unprefixed rule loses
+        the CSS cascade fight at sm+ viewports. The fix is to override
+        at the SAME breakpoint scope: sm:max-w-6xl wins because it's
+        the same modifier with a wider value.
+
+        6xl = 72rem = 1152px. With 3 cards + gap + padding we get
+        ~340px per card, and the A4 (210/297) image inside renders
+        at ~340×480 — the QR block, day-of-total band, and ornament
+        glyph are all clearly legible at that thumbnail size.
+
+        max-w-[calc(100%-2rem)] from the base also kicks in below sm
+        (full-width minus 16px gutters) so mobile keeps the
+        single-column layout.
       */}
       <DialogContent
         aria-describedby="pdf-variant-picker-desc"
-        className="max-w-5xl"
+        className="sm:max-w-6xl"
       >
         <DialogHeader>
           <DialogTitle className="text-xl">Choose PDF style</DialogTitle>
@@ -95,7 +105,7 @@ export function PdfVariantPickerDialog({
                 disabled={isPending}
                 aria-label={`Choose ${meta.label} style`}
                 aria-pressed={isInitial}
-                className={`group relative flex flex-col gap-3 rounded-xl border bg-background p-4 text-left transition-all duration-150 hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0 disabled:hover:shadow-none ${
+                className={`group relative flex flex-col gap-3 rounded-xl border bg-background p-3 text-left transition-all duration-150 hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0 disabled:hover:shadow-none ${
                   isInitial
                     ? 'border-foreground ring-2 ring-foreground/10'
                     : 'border-border'
@@ -118,24 +128,24 @@ export function PdfVariantPickerDialog({
                   A4 aspect ratio (210/297) keeps the thumbnails proportional
                   to the printed page, so picking visually maps to the real
                   output. fill + sizes lets next/image pick the right image
-                  size per breakpoint. The subtle inner border + bg helps the
-                  page edge stand out against the modal background.
+                  size per breakpoint. White bg + shadow-sm gives the cards
+                  a "page on desk" feel.
                 */}
                 <div className="relative aspect-[210/297] w-full overflow-hidden rounded-md border border-border/60 bg-white shadow-sm">
                   <Image
                     src={`/pdf-previews/${variant}.png`}
                     alt={`${meta.label} style preview`}
                     fill
-                    sizes="(min-width: 1024px) 320px, (min-width: 640px) 30vw, 90vw"
+                    sizes="(min-width: 1024px) 360px, (min-width: 640px) 33vw, 90vw"
                     className="object-contain"
                   />
                 </div>
-                <div className="flex flex-col gap-1 px-1">
+                <div className="flex items-center justify-between px-1">
                   <span className="text-base font-semibold tracking-tight">
                     {meta.label}
                   </span>
-                  <span className="text-xs text-muted-foreground">
-                    {meta.tagline}
+                  <span className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                    {meta.tagline.split(' · ')[1] ?? ''}
                   </span>
                 </div>
               </button>

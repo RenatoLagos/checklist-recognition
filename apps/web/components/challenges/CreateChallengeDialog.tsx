@@ -34,7 +34,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm, type SubmitHandler } from 'react-hook-form';
 
 import { Button } from '@/components/ui/button';
@@ -60,6 +60,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useCreateChallenge } from '@/lib/api/hooks/useChallengeMutations';
 import {
   challengeCreateSchema,
+  computeInclusiveEndDate,
   type ChallengeCreateInput,
 } from '@/lib/schemas/challenge';
 
@@ -79,23 +80,57 @@ function todayIso(): string {
   return `${y}-${m}-${day}`;
 }
 
+const DEFAULT_TOTAL_DAYS = 30;
+
 export function CreateChallengeDialog({ trigger }: Props) {
   const [open, setOpen] = useState(false);
   const router = useRouter();
   const createChallenge = useCreateChallenge();
+
+  const initialStart = todayIso();
+  const initialEnd =
+    computeInclusiveEndDate(initialStart, DEFAULT_TOTAL_DAYS) ?? '';
 
   const form = useForm<ChallengeCreateInput>({
     resolver: zodResolver(challengeCreateSchema),
     defaultValues: {
       name: '',
       description: '',
-      total_days: 30,
-      start_date: todayIso(),
-      end_date: '',
+      total_days: DEFAULT_TOTAL_DAYS,
+      start_date: initialStart,
+      // Pre-filled so the dialog feels populated on open: today + 29 days
+      // (inclusive 30-day window). User can override; subsequent edits to
+      // start_date or total_days re-derive this field via the watch
+      // subscription below.
+      end_date: initialEnd,
       // Server default is 'active'; we omit status from the payload on submit.
       status: 'active',
     },
   });
+
+  // Auto-derive end_date when the user changes start_date or total_days.
+  // This is "set once, follow forever" — every time those source fields
+  // change, end_date snaps to start_date + (total_days - 1) days INCLUSIVE.
+  // If the user manually overrides end_date, that override survives until
+  // the next change to one of the inputs (predictable, single-direction).
+  // We listen via form.watch's subscription form so we ONLY react to user
+  // changes (type === 'change') — programmatic setValue calls don't loop.
+  useEffect(() => {
+    const subscription = form.watch((values, { name, type }) => {
+      if (type !== 'change') return;
+      if (name !== 'start_date' && name !== 'total_days') return;
+      const computed = computeInclusiveEndDate(
+        values.start_date,
+        values.total_days,
+      );
+      if (computed === null) return;
+      form.setValue('end_date', computed, {
+        shouldDirty: true,
+        shouldValidate: false,
+      });
+    });
+    return () => subscription.unsubscribe();
+  }, [form]);
 
   const onSubmit: SubmitHandler<ChallengeCreateInput> = async (values) => {
     // Collapse optional blanks: Zod allows `description: ''` / `end_date: ''`

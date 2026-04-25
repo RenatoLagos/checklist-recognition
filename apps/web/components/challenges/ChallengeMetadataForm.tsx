@@ -20,6 +20,7 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useEffect } from 'react';
 import { useForm, type SubmitHandler } from 'react-hook-form';
 
 import { Button } from '@/components/ui/button';
@@ -38,6 +39,7 @@ import { useUpdateChallenge } from '@/lib/api/hooks/useChallengeMutations';
 import type { components } from '@/lib/api/schema';
 import {
   challengeUpdateSchema,
+  computeInclusiveEndDate,
   type ChallengeUpdateInput,
 } from '@/lib/schemas/challenge';
 
@@ -60,6 +62,29 @@ export function ChallengeMetadataForm({ challenge }: Props) {
       end_date: challenge.end_date ?? '',
     },
   });
+
+  // Auto-derive end_date when the user changes start_date or total_days.
+  // Mirrors CreateChallengeDialog so the edit flow has the same comfort.
+  // We do NOT compute on mount (server-stored end_date may intentionally
+  // differ from start + total - 1, e.g. early termination plans). Only
+  // user-driven changes (type === 'change') trigger the recompute, so
+  // mounting the form with stale-but-valid data won't dirty it.
+  useEffect(() => {
+    const subscription = form.watch((values, { name, type }) => {
+      if (type !== 'change') return;
+      if (name !== 'start_date' && name !== 'total_days') return;
+      const computed = computeInclusiveEndDate(
+        values.start_date,
+        values.total_days,
+      );
+      if (computed === null) return;
+      form.setValue('end_date', computed, {
+        shouldDirty: true,
+        shouldValidate: false,
+      });
+    });
+    return () => subscription.unsubscribe();
+  }, [form]);
 
   const onSubmit: SubmitHandler<ChallengeUpdateInput> = async (values) => {
     // Collapse optional blanks to null so the server clears columns instead

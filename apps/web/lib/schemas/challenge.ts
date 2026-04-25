@@ -117,3 +117,36 @@ export const challengeUpdateSchema = z
   );
 
 export type ChallengeUpdateInput = z.infer<typeof challengeUpdateSchema>;
+
+/**
+ * Compute the INCLUSIVE end date for a challenge.
+ *
+ * Day 1 = start_date; Day N = start_date + (N - 1) days. A 30-day
+ * challenge that starts 2026-01-01 ends on 2026-01-30 (the 30th day).
+ * This matches the rendered "Día N de M" pattern on the printable
+ * page where Day 30 IS the last day.
+ *
+ * Used by CreateChallengeDialog + ChallengeMetadataForm to auto-fill
+ * end_date when the user changes start_date or total_days, so the
+ * three fields stay consistent without forced manual math.
+ *
+ * Returns `null` when inputs can't produce a valid ISO date — caller
+ * should leave end_date untouched in that case.
+ */
+export function computeInclusiveEndDate(
+  startDate: string | undefined | null,
+  totalDays: number | undefined | null,
+): string | null {
+  if (!startDate || !totalDays || totalDays <= 0) return null;
+  // Parse at local midnight to avoid timezone drift across DST or
+  // when the user is several hours behind UTC. v1 treats the date as
+  // naive — same posture as the rest of the form.
+  const start = new Date(`${startDate}T00:00:00`);
+  if (Number.isNaN(start.getTime())) return null;
+  const end = new Date(start);
+  end.setDate(start.getDate() + totalDays - 1);
+  const y = end.getFullYear();
+  const m = String(end.getMonth() + 1).padStart(2, '0');
+  const d = String(end.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}

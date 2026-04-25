@@ -29,26 +29,29 @@ export const LANGUAGES = ['es', 'en'] as const;
 export const PDF_VARIANTS = ['default', 'corporate', 'elegant'] as const;
 export type PdfVariant = (typeof PDF_VARIANTS)[number];
 
-// Labels + short descriptions surfaced in the variant Select. Keep them
-// product-side copy: anything user-visible lives here so a designer can edit
-// without touching component code.
+// Labels + short taglines surfaced in the picker modal. Keep them product-side
+// copy: anything user-visible lives here so a designer can edit without
+// touching component code.
+//
+// `tagline` is the badge-style short copy under the card label — "Sans-serif ·
+// Teal accent" reads better than a prose sentence when the user is scanning
+// three thumbnails side by side. The middle-dot separator is a soft typographic
+// list marker (U+00B7).
 export const PDF_VARIANT_LABELS: Record<
   PdfVariant,
-  { label: string; description: string }
+  { label: string; tagline: string }
 > = {
   default: {
     label: 'Default',
-    description: 'Editorial sans-serif with teal accent — clean and modern.',
+    tagline: 'Sans-serif · Teal accent · Editorial',
   },
   corporate: {
     label: 'Corporate',
-    description:
-      'Formal navy palette with banded day, zebra rows, and right-aligned dates.',
+    tagline: 'Navy · Banded day · Zebra rows',
   },
   elegant: {
     label: 'Elegant',
-    description:
-      'Refined serif title with bordeaux accent and decorative ornament between sections.',
+    tagline: 'Serif italic · Bordeaux · Ornament',
   },
 };
 

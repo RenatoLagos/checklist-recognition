@@ -23,6 +23,7 @@
 
 'use client';
 
+import { Check } from 'lucide-react';
 import Image from 'next/image';
 
 import {
@@ -63,24 +64,26 @@ export function PdfVariantPickerDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/*
-        max-w-3xl + 3-column grid keeps the previews readable on desktop
-        without forcing a horizontal scroll on mobile (single column when
-        below the sm breakpoint). Default DialogContent is sm:max-w-sm,
-        which would crush the thumbnails — overriding to 3xl is intentional.
+        max-w-5xl gives ~1024px of horizontal real estate, enough for three
+        ~320px-wide thumbnails plus padding. The default DialogContent is
+        sm:max-w-sm which crushes the previews; 3xl was a first pass but
+        still left the cards too small to read the QR / Day-of-total /
+        ornament details that distinguish the variants. 5xl is the sweet
+        spot before the modal feels like a route page.
       */}
       <DialogContent
         aria-describedby="pdf-variant-picker-desc"
-        className="max-w-3xl"
+        className="max-w-5xl"
       >
         <DialogHeader>
-          <DialogTitle>Choose PDF style</DialogTitle>
+          <DialogTitle className="text-xl">Choose PDF style</DialogTitle>
           <DialogDescription id="pdf-variant-picker-desc">
             Click a design to render the page. You can change it any time
             you re-render.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-6 pt-2 sm:grid-cols-3">
           {PDF_VARIANTS.map((variant) => {
             const meta = PDF_VARIANT_LABELS[variant];
             const isInitial = variant === initialVariant;
@@ -91,29 +94,48 @@ export function PdfVariantPickerDialog({
                 onClick={() => onPick(variant)}
                 disabled={isPending}
                 aria-label={`Choose ${meta.label} style`}
-                className={`group relative flex flex-col gap-2 rounded-lg border-2 bg-background p-3 text-left transition hover:border-foreground hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 ${
-                  isInitial ? 'border-foreground' : 'border-border'
+                aria-pressed={isInitial}
+                className={`group relative flex flex-col gap-3 rounded-xl border bg-background p-4 text-left transition-all duration-150 hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0 disabled:hover:shadow-none ${
+                  isInitial
+                    ? 'border-foreground ring-2 ring-foreground/10'
+                    : 'border-border'
                 }`}
               >
+                {/* "Last used" check badge in the top-right corner of the
+                    previously-selected card. Subtle but unmistakeable —
+                    anchors the user to their last choice without making
+                    the unselected cards feel disabled. */}
+                {isInitial && (
+                  <span
+                    className="absolute right-3 top-3 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-foreground text-background shadow"
+                    aria-hidden="true"
+                  >
+                    <Check className="h-4 w-4" strokeWidth={3} />
+                  </span>
+                )}
+
                 {/*
                   A4 aspect ratio (210/297) keeps the thumbnails proportional
                   to the printed page, so picking visually maps to the real
                   output. fill + sizes lets next/image pick the right image
-                  size per breakpoint.
+                  size per breakpoint. The subtle inner border + bg helps the
+                  page edge stand out against the modal background.
                 */}
-                <div className="relative aspect-[210/297] w-full overflow-hidden rounded border bg-muted">
+                <div className="relative aspect-[210/297] w-full overflow-hidden rounded-md border border-border/60 bg-white shadow-sm">
                   <Image
                     src={`/pdf-previews/${variant}.png`}
                     alt={`${meta.label} style preview`}
                     fill
-                    sizes="(min-width: 640px) 30vw, 90vw"
+                    sizes="(min-width: 1024px) 320px, (min-width: 640px) 30vw, 90vw"
                     className="object-contain"
                   />
                 </div>
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-sm font-medium">{meta.label}</span>
+                <div className="flex flex-col gap-1 px-1">
+                  <span className="text-base font-semibold tracking-tight">
+                    {meta.label}
+                  </span>
                   <span className="text-xs text-muted-foreground">
-                    {meta.description}
+                    {meta.tagline}
                   </span>
                 </div>
               </button>

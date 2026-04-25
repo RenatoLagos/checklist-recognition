@@ -860,7 +860,7 @@ export interface paths {
         };
         get?: never;
         /**
-         * Upsert an item_result on a page (exactly-one-of value type)
+         * Upsert a checkbox item_result on a page
          * @description Insert or update the :class:`ItemResult` for a page and item.
          *
          *     Upsert semantics: lookup by ``UNIQUE(page_instance_id,
@@ -882,23 +882,16 @@ export interface paths {
          *        returns 404. Additionally the item's parent template MUST match
          *        the page's ``template_id`` (otherwise the caller is mixing
          *        templates across a page boundary) — mismatch returns 404.
-         *     3. **Exactly-one-of** is enforced by the schema's
-         *        :func:`~pydantic.model_validator` (spec R4). Zero-or-multiple
-         *        value fields → 422.
-         *     4. **Type match** — the payload's non-null value column MUST match
-         *        the target :class:`TemplateItem.type` (checkbox → value_bool,
-         *        text → value_text, number → value_number). Mismatch returns
-         *        422 with a descriptive detail per spec R3.
-         *     5. **Empty-string normalization** — for text items, an incoming
-         *        ``value_text == ""`` is normalized to NULL before the write.
-         *        This mirrors the "clear field" affordance the M3 editor uses.
+         *
+         *     The polymorphic value validation (zero-or-multiple value fields,
+         *     type-vs-payload mismatch, empty-string normalization) is gone after
+         *     the post-M7 polish — there is only one value column, ``value_bool``,
+         *     and the schema mandates it as required, so a missing payload trips
+         *     Pydantic's standard 422 validator.
          *
          *     ``source`` is always ``'manual'`` on M4 writes (proposal NG3 — no
-         *     CV/OCR path yet). ``scan_id`` stays NULL for the same reason.
-         *     ``corrected_manually`` stays False on insert — there's nothing to
-         *     correct yet; a future milestone that introduces scan-sourced
-         *     defaults will flip the flag when a user edits an auto-extracted
-         *     value.
+         *     CV/OCR path on this endpoint). ``scan_id`` stays NULL for the same
+         *     reason. ``corrected_manually`` stays False on insert.
          *
          *     Parameters:
          *         page_id: UUIDv7 of the target page (path param).
@@ -914,8 +907,6 @@ export interface paths {
          *         NotFoundError: When the page or template_item is not reachable
          *             by the current user, or when the template_item belongs to
          *             a template different from the page's ``template_id``.
-         *         HTTPException: 422 when the payload's value column type does
-         *             not match the target item's ``type`` (spec R3).
          */
         put: operations["upsert_item_result_api_v1_pages__page_id__items__template_item_id__put"];
         post?: never;
@@ -1256,29 +1247,21 @@ export interface components {
          *     handler passes an ORM instance directly to
          *     ``ItemResultRead.model_validate(result)``.
          *
-         *     Exactly one of ``value_bool`` / ``value_text`` / ``value_number``
-         *     is non-null per row (enforced at the DB by
-         *     ``ck_item_results_exactly_one_value`` and at the wire by
-         *     :class:`ItemResultUpsertRequest`). Clients that need type
-         *     dispatch can read ``template_item.type`` from the parent template
-         *     — this schema deliberately does NOT echo that field, because the
-         *     owning template_item carries it and denormalizing would invite
-         *     drift.
+         *     Carries a single checkbox value column (``value_bool``) per the
+         *     checkbox-only invariant — the polymorphic ``value_text`` /
+         *     ``value_number`` legs are gone (migration 0006 / ADR-039
+         *     promoted).
          *
          *     Attributes:
          *         id: UUIDv7 primary key.
          *         template_item_id: FK to the :class:`TemplateItem` whose cell
-         *             this result fills. The result's type (bool/text/number) is
-         *             implied by the target item's declared ``type``.
+         *             this result fills.
          *         source: ``cv`` / ``ocr`` / ``manual``. Hardcoded to
-         *             ``'manual'`` on every M4 write (no CV/OCR path yet).
-         *         value_bool: Set when the target item's ``type`` is
-         *             ``'checkbox'``; null otherwise.
-         *         value_text: Set when the target item's ``type`` is ``'text'``;
-         *             null otherwise. Empty string inputs are normalized to NULL
-         *             by the router before the write lands.
-         *         value_number: Set when the target item's ``type`` is
-         *             ``'number'``; null otherwise.
+         *             ``'manual'`` on every M4+ wire write (no CV/OCR path
+         *             yet on the human-driven upsert endpoint; the M7 scan
+         *             pipeline writes ``'cv'`` directly).
+         *         value_bool: The checkbox value. Always non-null after the
+         *             checkbox-only polish.
          *         created_at: Timezone-aware creation timestamp.
          */
         ItemResultRead: {
@@ -1298,11 +1281,7 @@ export interface components {
              */
             source: "cv" | "ocr" | "manual";
             /** Value Bool */
-            value_bool?: boolean | null;
-            /** Value Text */
-            value_text?: string | null;
-            /** Value Number */
-            value_number?: string | null;
+            value_bool: boolean;
             /**
              * Created At
              * Format: date-time
@@ -1313,46 +1292,26 @@ export interface components {
          * ItemResultUpsertRequest
          * @description Request body for ``PUT /api/v1/pages/{page_id}/items/{template_item_id}``.
          *
-         *     Exactly one of the three ``value_*`` fields MUST be non-null — the
-         *     :func:`~pydantic.model_validator` below raises 422 otherwise.
+         *     Carries a single checkbox value (``value_bool``) per the
+         *     checkbox-only invariant. Earlier shapes had a polymorphic
+         *     ``(value_bool, value_text, value_number)`` triple plus an
+         *     ``exactly-one-of`` validator; both are gone after the post-M7
+         *     polish (migration 0006 / ADR-039 promoted).
+         *
          *     ``source`` is NOT on the wire: the router hardcodes
-         *     ``source='manual'`` because M4 has no automated ingestion path
-         *     (proposal NG3). A client attempting to pass ``source`` in the body
-         *     triggers 422 via ``StrictModel.extra='forbid'``.
-         *
-         *     The exactly-one-of invariant is also enforced at the DB layer via
-         *     ``ck_item_results_exactly_one_value`` (ADR-021) — belt-and-
-         *     suspenders. The wire validator is the user-facing contract; the DB
-         *     CHECK is a last-line bypass guard that should never fire from an
-         *     API-driven write. If the CHECK DOES fire, the resulting
-         *     :class:`~sqlalchemy.exc.IntegrityError` surfaces as a generic 409
-         *     via :func:`~daymark_api.core.errors.integrity_error_handler` — it
-         *     means something bypassed the validator (raw SQL, a bad migration,
-         *     etc.) and the operator should investigate.
-         *
-         *     The router is additionally responsible for:
-         *
-         *     * Verifying the **type match** between the payload's value column
-         *       and the target :class:`TemplateItem.type` (e.g. a checkbox item
-         *       can only accept ``value_bool``); mismatch returns 422.
-         *     * Normalizing ``value_text == ""`` to NULL before the DB write per
-         *       spec R3.
+         *     ``source='manual'`` because there is no automated ingestion path
+         *     on the human upsert endpoint (proposal NG3). A client attempting
+         *     to pass ``source`` in the body triggers 422 via
+         *     ``StrictModel.extra='forbid'``.
          *
          *     Attributes:
-         *         value_bool: Set for checkbox items. Nullable.
-         *         value_text: Set for text items. Nullable. Empty string is
-         *             normalized to NULL at the router layer.
-         *         value_number: Set for number items. Nullable. Arbitrary-
-         *             precision :class:`~decimal.Decimal` to avoid float
-         *             surprises in future aggregations.
+         *         value_bool: The checkbox value to write. Required (non-null)
+         *             so the DB-level ``value_bool NOT NULL`` invariant cannot
+         *             be violated by an empty payload.
          */
         ItemResultUpsertRequest: {
             /** Value Bool */
-            value_bool?: boolean | null;
-            /** Value Text */
-            value_text?: string | null;
-            /** Value Number */
-            value_number?: number | string | null;
+            value_bool: boolean;
         };
         /**
          * MeResponse
@@ -1456,8 +1415,8 @@ export interface components {
          *         display_date: Verbatim rendered date string.
          *         pdf_file_path: Path to the rendered PDF; null until the M5
          *             renderer populates it via ``POST /pages/{id}/render``.
-         *         qr_payload: JSONB blob encoded into the page's QR code; always
-         *             null on M4 (proposal NG2 — no QR encoder yet).
+         *         qr_payload: JSONB blob encoded into the page's QR code; null
+         *             until the M6 render endpoint populates it.
          *         rendered_at: Timestamp of the most recent successful render.
          *             Null on fresh rows (never rendered); bumped on every
          *             successful ``POST /pages/{id}/render`` call. See ADR-025
@@ -1714,8 +1673,6 @@ export interface components {
          *             empty strings from reaching the INSERT.
          *         description: Optional longer explanation. Capped at 1024 chars to
          *             match the DB column.
-         *         type: One of ``checkbox`` / ``text`` / ``number`` — closed literal
-         *             :class:`TemplateItemType`. Invalid values produce 422.
          *         position_index: Rendering order. **Optional**: ``None`` means
          *             "append to the end" — the handler computes the next ``max + 1``
          *             (or ``0`` when the template has no items yet). An explicit
@@ -1733,11 +1690,6 @@ export interface components {
             label: string;
             /** Description */
             description?: string | null;
-            /**
-             * Type
-             * @enum {string}
-             */
-            type: "checkbox" | "text" | "number";
             /** Position Index */
             position_index?: number | null;
             /** Roi Config */
@@ -1764,8 +1716,6 @@ export interface components {
          *         id: Primary key (UUIDv7) of the :class:`~daymark_api.models.template_item.TemplateItem` row.
          *         label: Short printed text beside the cell (e.g. "Agua 2L").
          *         description: Optional longer explanation — not always rendered.
-         *         type: One of ``checkbox`` / ``text`` / ``number``. Matches the
-         *             ``ck_template_items_type`` CHECK constraint at the DB level.
          *         position_index: Rendering order within the parent template;
          *             non-unique across templates (two templates can each have
          *             position 0).
@@ -1785,11 +1735,6 @@ export interface components {
             label: string;
             /** Description */
             description?: string | null;
-            /**
-             * Type
-             * @enum {string}
-             */
-            type: "checkbox" | "text" | "number";
             /** Position Index */
             position_index: number;
             /** Roi Config */
@@ -1867,7 +1812,7 @@ export interface components {
          *     frontend does that by DELETE-ing and re-POSTing.
          *
          *     Attributes:
-         *         label / description / type / position_index / roi_config /
+         *         label / description / position_index / roi_config /
          *         is_required / is_active: Same shapes as
          *         :class:`TemplateItemCreate`, but every field is optional so
          *         ``PATCH`` can update a single column without restating the whole
@@ -1881,8 +1826,6 @@ export interface components {
             label?: string | null;
             /** Description */
             description?: string | null;
-            /** Type */
-            type?: ("checkbox" | "text" | "number") | null;
             /** Position Index */
             position_index?: number | null;
             /** Roi Config */

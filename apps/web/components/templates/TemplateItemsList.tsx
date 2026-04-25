@@ -10,6 +10,9 @@
 //     dirty state when a neighbor is reordered).
 //   - Empty state is a CTA-ish card: "No items yet" + "Add your first item".
 //
+// Checkbox-only invariant (ADR-039): the add-item form has no `type`
+// selector. Every item created here is implicitly a checkbox.
+//
 // Reorder (ADR-012, full-reorder):
 //   - The server's POST /items/reorder endpoint REQUIRES the full payload
 //     (every active item id + its new position_index). A partial payload
@@ -41,13 +44,6 @@ import {
   FormMessage,
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import type { TemplateItemRead } from '@/lib/api/hooks/useTemplateItems';
 import {
   useCreateTemplateItem,
@@ -55,7 +51,6 @@ import {
 } from '@/lib/api/hooks/useTemplateItems';
 import type { components } from '@/lib/api/schema';
 import {
-  TEMPLATE_ITEM_TYPES,
   templateItemCreateSchema,
   type TemplateItemCreateInput,
 } from '@/lib/schemas/templateItem';
@@ -86,7 +81,6 @@ export function TemplateItemsList({ templateId, items }: Props) {
     defaultValues: {
       label: '',
       description: '',
-      type: 'checkbox',
       is_required: false,
     },
   });
@@ -109,7 +103,6 @@ export function TemplateItemsList({ templateId, items }: Props) {
         values.description && values.description.length > 0
           ? values.description
           : null,
-      type: values.type,
       is_required: values.is_required ?? false,
     };
     try {
@@ -117,7 +110,6 @@ export function TemplateItemsList({ templateId, items }: Props) {
       addForm.reset({
         label: '',
         description: '',
-        type: 'checkbox',
         is_required: false,
       });
     } catch {
@@ -181,34 +173,6 @@ export function TemplateItemsList({ templateId, items }: Props) {
                     <FormControl>
                       <Input placeholder="Agua 2L" {...field} />
                     </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={addForm.control}
-                name="type"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Type</FormLabel>
-                    <Select
-                      value={field.value ?? 'checkbox'}
-                      onValueChange={field.onChange}
-                    >
-                      <FormControl>
-                        <SelectTrigger className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        {TEMPLATE_ITEM_TYPES.map((t) => (
-                          <SelectItem key={t} value={t}>
-                            {t}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
                     <FormMessage />
                   </FormItem>
                 )}

@@ -15,9 +15,13 @@
 //       template detail (and list, per D9), which re-populates defaultValues
 //       via the `key={item.id}` reset we rely on in the parent.
 //
+// Checkbox-only invariant (ADR-039): the row no longer exposes a `type`
+// selector. Every item is implicitly a checkbox; the row only edits the
+// label, description, and is_required flag.
+//
 // Layout:
 //   - Left column: drag-handle-style up/down buttons (no dnd-kit dep).
-//   - Middle column: label + description + type + is_required.
+//   - Middle column: label + description + is_required.
 //   - Right column: Save + Delete buttons (Delete is the destructive action,
 //     gated by a Dialog confirm because AlertDialog is not installed per
 //     ADR-017).
@@ -47,13 +51,6 @@ import {
   FormMessage,
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import type { TemplateItemRead } from '@/lib/api/hooks/useTemplateItems';
 import {
@@ -62,7 +59,6 @@ import {
 } from '@/lib/api/hooks/useTemplateItems';
 import type { components } from '@/lib/api/schema';
 import {
-  TEMPLATE_ITEM_TYPES,
   templateItemUpdateSchema,
   type TemplateItemUpdateInput,
 } from '@/lib/schemas/templateItem';
@@ -99,7 +95,6 @@ export function TemplateItemRow({
     defaultValues: {
       label: item.label,
       description: item.description ?? '',
-      type: item.type,
       is_required: item.is_required,
     },
   });
@@ -111,7 +106,6 @@ export function TemplateItemRow({
         values.description && values.description.length > 0
           ? values.description
           : null,
-      type: values.type,
       is_required: values.is_required ?? false,
     };
     try {
@@ -205,60 +199,30 @@ export function TemplateItemRow({
                 )}
               />
 
-              <div className="grid grid-cols-2 gap-3">
-                <FormField
-                  control={form.control}
-                  name="type"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Type</FormLabel>
-                      <Select
-                        value={field.value ?? 'checkbox'}
-                        onValueChange={field.onChange}
-                      >
-                        <FormControl>
-                          <SelectTrigger className="w-full">
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          {TEMPLATE_ITEM_TYPES.map((t) => (
-                            <SelectItem key={t} value={t}>
-                              {t}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name="is_required"
-                  render={({ field }) => (
-                    <FormItem className="flex flex-col justify-end">
-                      <FormLabel
-                        htmlFor={`required-${item.id}`}
-                        className="mb-2"
-                      >
-                        Required
-                      </FormLabel>
-                      <FormControl>
-                        <input
-                          id={`required-${item.id}`}
-                          type="checkbox"
-                          className="size-4 accent-foreground"
-                          checked={field.value ?? false}
-                          onChange={(e) => field.onChange(e.target.checked)}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
+              <FormField
+                control={form.control}
+                name="is_required"
+                render={({ field }) => (
+                  <FormItem className="flex flex-col">
+                    <FormLabel
+                      htmlFor={`required-${item.id}`}
+                      className="mb-2"
+                    >
+                      Required
+                    </FormLabel>
+                    <FormControl>
+                      <input
+                        id={`required-${item.id}`}
+                        type="checkbox"
+                        className="size-4 accent-foreground"
+                        checked={field.value ?? false}
+                        onChange={(e) => field.onChange(e.target.checked)}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
 
               <div className="flex items-center justify-end gap-2">
                 <Button

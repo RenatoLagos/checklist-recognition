@@ -1,6 +1,6 @@
 // ScanReview — second step of the scan wizard (M7 Phase 4, task 4.5).
 //
-// Single screen showing one row per BOOLEAN template_item with:
+// Single screen showing one row per active template_item with:
 //   - The item's label
 //   - A chip indicating the CV-decoded value (filled / empty / ambiguous /
 //     unknown), color-coded for at-a-glance scanning
@@ -10,10 +10,10 @@
 // Below the rows, an opt-in "delete photo on confirm" toggle and a single
 // Confirm button that fires `onConfirm` with the assembled payload.
 //
-// Boolean-only scope (ADR-039):
-//   M7 covers ONLY `type === 'checkbox'` items. Text / number items remain
-//   manual via the M4 path. We filter the templateItems array here; if a
-//   template has zero booleans the user sees an empty-state card.
+// Checkbox-only invariant (ADR-039 — promoted to v1 product invariant via
+// migration 0006). Every template_item is implicitly a checkbox; we no
+// longer filter by type. The only filter that remains is `is_active` so
+// soft-hidden items don't appear post-CV.
 //
 // Default-value derivation:
 //   - raw_cv[item_id].value === 'filled'    → checked
@@ -48,8 +48,8 @@ type ScanConfirmItem = components['schemas']['ScanConfirmItem'];
 
 type Props = {
   scan: ScanReadResponse;
-  /** All items from the resolved page's template — may include text/number
-   *  items, which we filter out to boolean only. */
+  /** All active items from the resolved page's template (every item is
+   *  implicitly a checkbox per ADR-039). */
   templateItems: TemplateItemRead[];
   /** Called when the user clicks Confirm. The wizard wraps this in the
    *  `useConfirmScan.mutateAsync` call. */
@@ -127,12 +127,13 @@ export function ScanReview({
   onConfirm,
   isSubmitting = false,
 }: Props) {
-  // Filter to boolean items only (ADR-039) and sort by position_index for
-  // stable rendering across re-renders. Items hidden behind `is_active=false`
-  // are filtered too — a deleted item shouldn't appear post-CV.
-  const booleanItems = useMemo(() => {
+  // Sort active items by position_index for stable rendering across
+  // re-renders. Items hidden behind `is_active=false` are filtered out so
+  // a soft-deleted item doesn't appear post-CV. Type filtering is gone —
+  // every template_item is implicitly a checkbox per ADR-039.
+  const activeItems = useMemo(() => {
     return templateItems
-      .filter((item) => item.type === 'checkbox' && item.is_active)
+      .filter((item) => item.is_active)
       .sort((a, b) => a.position_index - b.position_index);
   }, [templateItems]);
 
@@ -141,7 +142,7 @@ export function ScanReview({
   const [values, setValues] = useState<Map<string, boolean>>(() => {
     const map = new Map<string, boolean>();
     for (const item of templateItems) {
-      if (item.type !== 'checkbox' || !item.is_active) continue;
+      if (!item.is_active) continue;
       const cv = readCvEntry(scan.raw_cv, item.id);
       // Only `filled` defaults to true; ambiguous/unknown/empty default false
       // so the user has to explicitly check rather than accept a guess.
@@ -161,23 +162,23 @@ export function ScanReview({
   };
 
   const handleSubmit = () => {
-    const payload: ScanConfirmItem[] = booleanItems.map((item) => ({
+    const payload: ScanConfirmItem[] = activeItems.map((item) => ({
       template_item_id: item.id,
       value_bool: values.get(item.id) ?? false,
     }));
     onConfirm(payload, deleteImage);
   };
 
-  if (booleanItems.length === 0) {
+  if (activeItems.length === 0) {
     return (
       <Card>
         <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
           <h2 className="font-heading text-base font-medium">
-            No hay checkboxes para revisar
+            No hay ítems para revisar
           </h2>
           <p className="max-w-sm text-sm text-muted-foreground">
-            Esta plantilla no tiene ítems de tipo checkbox. Volvé a la página
-            para completarla manualmente.
+            Esta plantilla no tiene ítems activos. Volvé a la página para
+            ajustarla.
           </p>
         </CardContent>
       </Card>
@@ -189,7 +190,7 @@ export function ScanReview({
       <h2 className="sr-only">Revisar resultados del escaneo</h2>
 
       <ul className="flex flex-col gap-3" role="list">
-        {booleanItems.map((item) => {
+        {activeItems.map((item) => {
           const cv = readCvEntry(scan.raw_cv, item.id);
           const checked = values.get(item.id) ?? false;
           const checkboxId = `scan-review-${item.id}`;

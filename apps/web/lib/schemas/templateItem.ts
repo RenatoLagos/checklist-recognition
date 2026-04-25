@@ -3,9 +3,13 @@
 // Bounds mirror the server (pydantic + DB CHECKs):
 //   - label:        1..255 chars (min_length=1 on the server, CHECK constraint)
 //   - description:  optional, <= 1024 chars
-//   - type:         'checkbox' | 'text' | 'number'   (closed literal)
 //   - position_index: >= 0 integer (optional on create — server appends)
 //   - is_required:  boolean (defaults to false; handled in RHF defaultValues)
+//
+// Checkbox-only invariant (ADR-039 — promoted to v1 product invariant via
+// migration 0006). Template items no longer carry a `type` field — every
+// item is implicitly a checkbox. The polymorphic legs (text / number) were
+// removed from the DB, the API surface, and the renderer.
 //
 // No `.default()` in schemas fed to zodResolver — Zod v4 + @hookform/resolvers
 // v5 splits input/output types in that case and breaks RHF's `Resolver<T>`
@@ -18,9 +22,6 @@
 
 import { z } from 'zod';
 
-export const TEMPLATE_ITEM_TYPES = ['checkbox', 'text', 'number'] as const;
-export type TemplateItemType = (typeof TEMPLATE_ITEM_TYPES)[number];
-
 export const templateItemCreateSchema = z.object({
   label: z
     .string()
@@ -32,7 +33,6 @@ export const templateItemCreateSchema = z.object({
     .trim()
     .max(1024, 'Description must be 1024 characters or fewer')
     .optional(),
-  type: z.enum(TEMPLATE_ITEM_TYPES),
   // The server computes position_index on create when omitted ("append"),
   // so callers normally don't include it. Kept optional here for the rare
   // case a caller wants to insert at a specific index.
@@ -58,7 +58,6 @@ export const templateItemUpdateSchema = z.object({
     .trim()
     .max(1024, 'Description must be 1024 characters or fewer')
     .optional(),
-  type: z.enum(TEMPLATE_ITEM_TYPES).optional(),
   position_index: z
     .number()
     .int('Position must be a whole number')

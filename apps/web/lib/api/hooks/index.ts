@@ -60,3 +60,10 @@ export { useCreatePage, useDeletePage, useRenderPage } from './usePageMutations'
 
 export { useUpsertItemResult } from './useItemResults';
 export type { UpsertItemResultVariables } from './useItemResults';
+
+// M7 — scan-pipeline.
+export { useScan } from './useScans';
+export type { ScanReadResponse, UseScanOptions } from './useScans';
+
+export { useUploadScan, useConfirmScan } from './useScanMutations';
+export type { UploadScanVariables } from './useScanMutations';

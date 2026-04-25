@@ -214,6 +214,20 @@ export default function PageDetailPage() {
           {/* PDF render/download — kept distinct from Delete (danger zone)
               per tasks 4.4 guidance: render lives with header actions. */}
           <PageRenderButton page={page} challengeId={challengeId} />
+          {/* M7 — scan-pipeline: only show when the page has been rendered
+              (the QR has to be on a printed page for the scan to find it).
+              Pre-render scans always fail with `qr_unknown_page`, so we
+              gate the entry point. */}
+          {page.pdf_file_path ? (
+            <Button asChild variant="outline">
+              <Link
+                href={`/challenges/${challengeId}/pages/${page.id}/scan`}
+                aria-label="Escanear página"
+              >
+                Escanear
+              </Link>
+            </Button>
+          ) : null}
           <Button asChild variant="outline">
             <Link
               href={`/challenges/${challengeId}/pages`}

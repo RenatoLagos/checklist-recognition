@@ -771,16 +771,26 @@ export interface paths {
          *         session: Request-scoped :class:`AsyncSession`; committed on
          *             success.
          *
+         *     M6 additions (ADR-032): the router also builds the QR payload via
+         *     :func:`daymark_pdf_engine.build_qr_payload`, encodes the PNG with
+         *     :func:`daymark_pdf_engine.encode_qr_png`, and threads the data URI
+         *     into the renderer. On render success, ``page.qr_payload`` is
+         *     persisted alongside ``pdf_file_path`` and ``rendered_at`` in the
+         *     same transaction — all three columns move together or none do.
+         *
          *     Returns:
-         *         The updated :class:`PageInstanceRead` with ``pdf_file_path``
-         *         and ``rendered_at`` both non-null.
+         *         The updated :class:`PageInstanceRead` with ``pdf_file_path``,
+         *         ``rendered_at`` and ``qr_payload`` all non-null.
          *
          *     Raises:
          *         NotFoundError: 404 when the page or its template is missing /
          *             owned by another user.
          *         RenderError: 500 when the renderer itself fails OR the post-
          *             write DB commit fails. The file on disk is cleaned up
-         *             before the exception bubbles out (never-orphan).
+         *             before the exception bubbles out (never-orphan). On
+         *             failure, ``page.qr_payload`` is NOT mutated — the column
+         *             stays at its prior value (null on fresh pages, or the
+         *             previously-persisted payload on a re-render failure).
          */
         post: operations["render_page_api_v1_pages__page_id__render_post"];
         delete?: never;
@@ -915,10 +925,182 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/scans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload a page photo for CV processing (async)
+         * @description Persist ``image`` to disk + insert a ``pending`` scans row + queue CV.
+         *
+         *     Validation order (cheapest → most expensive):
+         *
+         *     1. Read the bytes from the upload. Reject 413 if > 15MB.
+         *     2. Pillow ``verify()`` to confirm magic bytes are JPEG/PNG. Reject
+         *        415 otherwise. ``verify()`` consumes the BytesIO buffer, so we
+         *        re-open the bytes for the actual processing pass.
+         *     3. Convert to RGB, EXIF-rotate, resize to longest edge = 2000px,
+         *        re-encode as JPEG quality 90.
+         *     4. Insert the scans row with ``processing_status='pending'``,
+         *        ``uploaded_by_user_id=current_user.id``, ``page_instance_id=
+         *        NULL`` (the BackgroundTask resolves it after QR decode).
+         *     5. Write the JPEG bytes to ``SCAN_ROOT/{scan_id}.jpg``.
+         *     6. Queue ``process_scan_task(scan_id)`` via BackgroundTasks.
+         *     7. Return 202 with the new scan_id.
+         *
+         *     Failure handling:
+         *
+         *     * Disk write failure AFTER row insert: the row is best-effort
+         *       deleted so we don't leave a "pending" scan with no image
+         *       (spec ``error-handling-b`` → 500 on disk full). The exception
+         *       bubbles up so the shared error handler emits a 500.
+         *     * BackgroundTask scheduling cannot fail synchronously (it just
+         *       appends to a list), so the 202 is always reachable once the
+         *       file is on disk + the row is committed.
+         *
+         *     Args:
+         *         background_tasks: Injected by FastAPI; receives the CV task.
+         *         image: Multipart upload field. ``UploadFile`` because Starlette
+         *             buffers larger bodies to disk to avoid OOMing on big
+         *             uploads.
+         *         current_user: Auth-resolved :class:`User`.
+         *         session: Request-scoped :class:`AsyncSession`.
+         *
+         *     Returns:
+         *         202 :class:`ScanCreateResponse` echoing the new ``scan_id``
+         *         and ``processing_status='pending'``.
+         *
+         *     Raises:
+         *         HTTPException: 413 on oversize payload; 415 on bad magic bytes.
+         */
+        post: operations["create_scan_api_v1_scans_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scans/{scan_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the current processing state of a scan
+         * @description Return the current ``ScanReadResponse`` envelope for ``scan_id``.
+         *
+         *     Authorization is dual-mode (spec ``api-scans-status-b``):
+         *
+         *     * Pre-resolution rows (``page_instance_id IS NULL``) are visible
+         *       ONLY to the uploader.
+         *     * Post-resolution rows are visible to the user who owns the
+         *       resolved page (via the standard JOIN). For the single-user v1
+         *       these are equivalent, but the routing logic shipping here is
+         *       multi-user-ready.
+         *
+         *     Cross-user / unknown id → 404 with ``{"detail": "not_found"}``.
+         *
+         *     Args:
+         *         scan_id: UUIDv7 from the path.
+         *         current_user: Auth-resolved :class:`User`.
+         *         session: Request-scoped session.
+         *
+         *     Returns:
+         *         :class:`ScanReadResponse` with status, raw_cv, error, etc.
+         *
+         *     Raises:
+         *         NotFoundError: 404 when the scan is not visible to the
+         *             current user (cross-user OR unknown id).
+         */
+        get: operations["get_scan_api_v1_scans__scan_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scans/{scan_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Confirm CV results and write item_results
+         * @description Persist user-confirmed CV values into ``item_results`` UPSERT-style.
+         *
+         *     Body shape (spec ``api-scans-confirm-a``):
+         *
+         *     * ``values`` — list of ``{template_item_id, value_bool}`` entries.
+         *     * ``delete_image_on_confirm`` — opt-in unlink of the file at
+         *       ``image_path`` after the DB commit succeeds.
+         *
+         *     For each entry the router writes / updates an :class:`ItemResult`
+         *     row with:
+         *
+         *     * ``page_instance_id`` from the resolved scan
+         *     * ``template_item_id`` from the entry
+         *     * ``value_bool`` from the entry
+         *     * ``source='cv'`` (this row originated from CV, even if the user
+         *       overrode the value)
+         *     * ``scan_id`` so analytics can join back to the photo
+         *     * ``confidence`` from ``raw_cv[item_id].confidence`` (or NULL if
+         *       the item wasn't in raw_cv — data drift case)
+         *     * ``corrected_manually`` = True iff the submitted value differs
+         *       from the CV-decoded value (or the item wasn't in raw_cv)
+         *
+         *     Failure modes:
+         *
+         *     * Scan not resolved (``page_instance_id IS NULL``) OR not in
+         *       ``{completed, needs_review}``: 422 ``scan_not_reviewable``.
+         *     * Cross-user / unknown scan_id: 404.
+         *     * template_item_id doesn't belong to the page's template: 404.
+         *
+         *     Args:
+         *         scan_id: UUIDv7 from the path.
+         *         payload: Validated :class:`ScanConfirmRequest`.
+         *         current_user: Auth-resolved user.
+         *         session: Request-scoped session; committed on success.
+         *
+         *     Returns:
+         *         Refreshed :class:`ScanReadResponse` reflecting any state
+         *         transitions.
+         *
+         *     Raises:
+         *         NotFoundError: 404 cross-user / unknown id.
+         *         HTTPException: 422 when scan_not_reviewable.
+         */
+        patch: operations["confirm_scan_api_v1_scans__scan_id__confirm_patch"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Body_create_scan_api_v1_scans_post */
+        Body_create_scan_api_v1_scans_post: {
+            /**
+             * Image
+             * Format: binary
+             */
+            image: string;
+        };
         /**
          * ChallengeCreate
          * @description Request body for ``POST /api/v1/challenges``.
@@ -1331,6 +1513,134 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /**
+         * ScanConfirmItem
+         * @description Single value entry in the confirm body.
+         *
+         *     Attributes:
+         *         template_item_id: UUIDv7 of the boolean :class:`TemplateItem`
+         *             being confirmed. Must belong to the page's template (the
+         *             router validates by joining through the scan's resolved
+         *             ``page_instance.template_id``); a foreign id returns 404.
+         *         value_bool: User's confirmed value for the item. May differ
+         *             from the CV-decoded value — the router records that
+         *             divergence as ``corrected_manually=True``.
+         */
+        ScanConfirmItem: {
+            /**
+             * Template Item Id
+             * Format: uuid
+             */
+            template_item_id: string;
+            /** Value Bool */
+            value_bool: boolean;
+        };
+        /**
+         * ScanConfirmRequest
+         * @description Body of ``PATCH /api/v1/scans/{scan_id}/confirm``.
+         *
+         *     Attributes:
+         *         values: List of :class:`ScanConfirmItem`, one per checkbox the
+         *             user is confirming. The list MAY be empty (no-op confirm,
+         *             useful for the ``delete_image_on_confirm`` flow on a scan
+         *             with no boolean items). UPSERT semantics mean re-confirming
+         *             with different values overwrites in place.
+         *         delete_image_on_confirm: When true, the router unlinks the
+         *             file at ``scan.image_path`` AFTER the DB commit succeeds.
+         *             The ``scans`` row itself stays (audit trail of CV decisions).
+         *             Defaults to false because privacy-friendly retention is
+         *             opt-in, not the silent default — we don't want a misclick
+         *             destroying the photo before the user reviewed the result.
+         */
+        ScanConfirmRequest: {
+            /** Values */
+            values: components["schemas"]["ScanConfirmItem"][];
+            /**
+             * Delete Image On Confirm
+             * @default false
+             */
+            delete_image_on_confirm: boolean;
+        };
+        /**
+         * ScanCreateResponse
+         * @description Response body for ``POST /api/v1/scans``.
+         *
+         *     The 202 echo. ``processing_status`` is pinned to ``"pending"``
+         *     because the BackgroundTask hasn't run yet — the wire contract
+         *     becomes a no-op promise the FE can rely on for routing the user
+         *     onto the polling screen.
+         *
+         *     Attributes:
+         *         scan_id: UUIDv7 of the freshly-inserted scans row. The FE uses
+         *             this to construct the GET /scans/{id} polling URL.
+         *         processing_status: Always ``"pending"``. Pinned via Literal so
+         *             tests that validate the wire envelope catch any drift.
+         */
+        ScanCreateResponse: {
+            /**
+             * Scan Id
+             * Format: uuid
+             */
+            scan_id: string;
+            /**
+             * Processing Status
+             * @constant
+             */
+            processing_status: "pending";
+        };
+        /**
+         * ScanReadResponse
+         * @description Response body for ``GET /api/v1/scans/{scan_id}``.
+         *
+         *     Polling envelope shaped to match spec ``api-scans-status-a``:
+         *
+         *     * ``processing_status`` walks ``pending → processing → (completed |
+         *       needs_review | failed)``.
+         *     * ``raw_cv`` is populated when status ∈ ``{completed, needs_review}``.
+         *     * ``error`` is populated when status == ``failed``.
+         *     * ``page_instance_id`` is null until the BackgroundTask decodes the
+         *       QR (pre-resolution rows, see migration 0005).
+         *
+         *     Attributes:
+         *         scan_id: UUIDv7 of this scan.
+         *         processing_status: Plain string mirroring the DB column. The
+         *             CHECK constraint pins the closed set; we don't restate it
+         *             here to avoid double-booking the enum maintenance.
+         *         raw_cv: Optional CV worker output keyed by stringified
+         *             ``template_item_id``. ``None`` until classification runs.
+         *         error: Stable error code (``qr_not_detected`` / ``qr_unknown_page``
+         *             / ``cv_no_signal``) when the scan failed. ``None`` otherwise.
+         *         page_instance_id: Resolved page UUID. ``None`` for pre-resolution
+         *             scans whose QR hasn't decoded yet, OR for ``failed`` scans
+         *             where resolution itself failed.
+         *         created_at: When the scans row was inserted.
+         *         processed_at: When the BackgroundTask finished. ``None`` while
+         *             still pending / processing.
+         */
+        ScanReadResponse: {
+            /**
+             * Scan Id
+             * Format: uuid
+             */
+            scan_id: string;
+            /** Processing Status */
+            processing_status: string;
+            /** Raw Cv */
+            raw_cv?: {
+                [key: string]: unknown;
+            } | null;
+            /** Error */
+            error?: string | null;
+            /** Page Instance Id */
+            page_instance_id?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Processed At */
+            processed_at?: string | null;
         };
         /**
          * TemplateCreate
@@ -2413,6 +2723,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ItemResultRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_scan_api_v1_scans_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_create_scan_api_v1_scans_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanCreateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_scan_api_v1_scans__scan_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanReadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_scan_api_v1_scans__scan_id__confirm_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanReadResponse"];
                 };
             };
             /** @description Validation Error */

@@ -50,6 +50,27 @@ export const keys = {
       ['challenges', challengeId, 'pages'] as const,
     detail: (pageId: string) => ['pages', pageId] as const,
   },
+
+  // M7 (scan-pipeline). Two key shapes:
+  //   - `keys.scans.all()`            — `['scans']`            partial-match
+  //                                     bucket (invalidate-all-scans).
+  //   - `keys.scans.detail(scanId)`   — `['scans', scanId]`    polling key.
+  //
+  // No list key in M7 — there's no UI surface that lists every scan; the
+  // wizard always navigates from the page detail to a single freshly-created
+  // scan. Adding a list key would be premature scaffolding (D-M7-keys).
+  //
+  // Confirm-mutation invalidation (M7 design #625 + D12-derived):
+  //   - keys.scans.detail(scanId)        — status flips post-confirm.
+  //   - keys.pages.detail(pageId)        — item_results just changed.
+  //   - keys.pages.list(challengeId)     — progress badge may change.
+  //   We deliberately do NOT invalidate `keys.challenges.*` (D12 pattern):
+  //   confirm doesn't touch the challenge's page count — only an existing
+  //   page's item_results.
+  scans: {
+    all: () => ['scans'] as const,
+    detail: (scanId: string) => ['scans', scanId] as const,
+  },
 } as const;
 
 export type QueryKeys = typeof keys;

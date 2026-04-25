@@ -56,4 +56,27 @@ export const handlers = [
         status: 200,
       }),
   ),
+
+  // Scans (M7) — minimal defaults; per-test handlers MUST override for any
+  // scenario that needs a specific status / raw_cv envelope.
+  http.post('/api/v1/scans', () =>
+    HttpResponse.json(
+      {
+        scan_id: '00000000-0000-0000-0000-000000000000',
+        processing_status: 'pending',
+      },
+      { status: 202 },
+    ),
+  ),
+  http.get('/api/v1/scans/:id', ({ params }) =>
+    HttpResponse.json({
+      scan_id: params.id,
+      processing_status: 'pending',
+      raw_cv: null,
+      error: null,
+      page_instance_id: null,
+      created_at: '2026-04-25T00:00:00Z',
+      processed_at: null,
+    }),
+  ),
 ];

@@ -1,0 +1,84 @@
+// Component test — PageRenderButton.
+//
+// Three states:
+//   1. pdf_file_path === null → button label is "Generate PDF".
+//   2. pdf_file_path != null  → button label is "Download PDF" (+ a
+//      Regenerate link). Don't click it: that would open a real
+//      `window.open` and we have no need to assert that here.
+//   3. Click on Generate → MSW POST /pages/:id/render handler is hit. We
+//      do NOT assert the button flips to Download — the parent component
+//      owns that state via React Query refetch, which isn't exercised by
+//      this isolated unit test (page prop is static).
+
+import { describe, it, expect } from 'vitest';
+import { http, HttpResponse } from 'msw';
+
+import { renderWithProviders, screen, userEvent } from '@/lib/test-utils';
+import { PageRenderButton } from './PageRenderButton';
+import type { PageInstanceRead } from '@/lib/api/hooks/usePages';
+import { server } from '../../vitest.setup';
+
+const PAGE_ID = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+const CHALLENGE_ID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+
+function makePage(overrides: Partial<PageInstanceRead> = {}): PageInstanceRead {
+  return {
+    id: PAGE_ID,
+    challenge_id: CHALLENGE_ID,
+    template_id: 'cccccccc-cccc-cccc-cccc-cccccccccccc',
+    template_version: 1,
+    challenge_day: 1,
+    page_date: '2026-04-24',
+    rendered_at: null,
+    pdf_file_path: null,
+    qr_payload: null,
+    created_at: '2026-04-24T00:00:00Z',
+    updated_at: '2026-04-24T00:00:00Z',
+    item_results: [],
+    ...overrides,
+  } as PageInstanceRead;
+}
+
+describe('PageRenderButton', () => {
+  it('renders "Generate PDF" when pdf_file_path is null', () => {
+    renderWithProviders(
+      <PageRenderButton page={makePage({ pdf_file_path: null })} challengeId={CHALLENGE_ID} />,
+    );
+    expect(screen.getByRole('button', { name: /generate pdf/i })).toBeInTheDocument();
+  });
+
+  it('renders "Download PDF" when pdf_file_path is set', () => {
+    renderWithProviders(
+      <PageRenderButton
+        page={makePage({ pdf_file_path: '/storage/page.pdf' })}
+        challengeId={CHALLENGE_ID}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /download pdf/i })).toBeInTheDocument();
+  });
+
+  it('fires the render mutation on Generate click', async () => {
+    let hitCount = 0;
+    server.use(
+      http.post(`http://localhost/api/v1/pages/${PAGE_ID}/render`, () => {
+        hitCount += 1;
+        return HttpResponse.json(makePage({ pdf_file_path: `/storage/${PAGE_ID}.pdf` }));
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderWithProviders(
+      <PageRenderButton page={makePage({ pdf_file_path: null })} challengeId={CHALLENGE_ID} />,
+    );
+
+    await user.click(screen.getByRole('button', { name: /generate pdf/i }));
+
+    // Poll briefly for MSW to settle. The mutation runs async; once hitCount
+    // ticks, we know the network call was made.
+    await screen.findByRole('button', { name: /generate pdf/i });
+    // Give the mutation a microtask tick to resolve.
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(hitCount).toBe(1);
+  });
+});

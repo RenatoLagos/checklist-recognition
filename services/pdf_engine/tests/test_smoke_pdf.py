@@ -46,6 +46,40 @@ def test_render_emits_real_pdf_bytes() -> None:
     assert len(pdf_bytes) > 1024, f"suspiciously small PDF: {len(pdf_bytes)} bytes"
 
 
+def test_render_emits_real_pdf_bytes_corporate_variant() -> None:
+    """Corporate variant smoke — WeasyPrint accepts the variant CSS.
+
+    Phase 4 sanity check: the corporate variant introduces
+    ``:nth-child(even)`` zebra striping plus a tinted day-of-total
+    band. If WeasyPrint chokes on any of those rules (it has historically
+    been picky about pseudo-class selectors and background paints), this
+    smoke catches it before a user ever sees a render-failed 500.
+    """
+
+    context = build_context(
+        template_title="Hábitos Diarios",
+        template_subtitle="Rutina mañanera",
+        template_language="es",
+        paper_size="A4",
+        items=[
+            RenderItem(label="Agua 2L", position_index=0),
+            RenderItem(label="Reflexión", position_index=1),
+        ],
+        challenge_day=7,
+        challenge_total=30,
+        iso_date=date(2026, 4, 23),
+        display_date="23 de abril de 2026",
+    )
+
+    html = render_html(context, variant="corporate")
+    pdf_bytes = html_to_pdf_bytes(html, "A4")
+
+    assert pdf_bytes.startswith(b"%PDF-1."), (
+        f"unexpected PDF prefix: {pdf_bytes[:16]!r}"
+    )
+    assert len(pdf_bytes) > 1024, f"suspiciously small PDF: {len(pdf_bytes)} bytes"
+
+
 def test_render_emits_pdf_with_embedded_qr(tmp_path: object) -> None:
     """M6 smoke — the full QR chain is wired through the template.
 

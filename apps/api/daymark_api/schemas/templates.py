@@ -74,6 +74,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from daymark_pdf_engine import PdfVariant
 from pydantic import Field, field_validator, model_validator
 
 from daymark_api.schemas.common import (
@@ -152,6 +153,10 @@ class TemplateCreate(StrictModel):
     paper_size: PaperSize = "A4"
     language: Language = "es"
     layout_config: dict[str, Any] = Field(default_factory=dict)
+    # 3 PDF variants (Phase 4). Defaults to ``'default'`` to match the
+    # ORM / DB server_default. Pydantic enforces the closed set; the
+    # DB CHECK ``ck_templates_pdf_variant`` is the authoritative copy.
+    pdf_variant: PdfVariant = "default"
 
     @field_validator("layout_config", mode="before")
     @classmethod
@@ -199,6 +204,12 @@ class TemplateUpdate(StrictModel):
     language: Language | None = None
     layout_config: dict[str, Any] | None = None
     is_active: bool | None = None
+    # 3 PDF variants (Phase 4) — ``None`` means "do not touch this
+    # column"; an explicit value (validated against the closed set)
+    # updates the row. ``exclude_unset`` in the handler turns missing
+    # keys into a no-op on the column, same contract as the other
+    # PATCH-friendly fields above.
+    pdf_variant: PdfVariant | None = None
 
     @field_validator("layout_config", mode="before")
     @classmethod
@@ -259,6 +270,10 @@ class TemplateRead(ReadModel):
     version: int
     layout_config: dict[str, Any]
     is_active: bool
+    # 3 PDF variants (Phase 4) — wire-level enum mirrors
+    # ``ck_templates_pdf_variant`` exactly. Frontend reads this to drive
+    # the variant <Select> on the template editor.
+    pdf_variant: PdfVariant
     created_at: datetime
     updated_at: datetime
     items: list[TemplateItemRead] = []

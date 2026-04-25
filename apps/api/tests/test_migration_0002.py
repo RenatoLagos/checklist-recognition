@@ -202,6 +202,7 @@ async def test_alembic_head_is_at_or_above_0002(async_engine: AsyncEngine) -> No
         "0004_scans_uploaded_by_user_id",
         "0005_scans_page_inst_nullable",
         "0006_drop_text_number",
+        "0007_template_pdf_variant",
     }
     assert version in valid_heads_at_or_above_0002, (
         f"Alembic head is {version!r}; expected one of "

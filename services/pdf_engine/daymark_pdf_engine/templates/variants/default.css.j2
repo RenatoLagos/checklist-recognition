@@ -1,0 +1,114 @@
+{#-
+Default variant — current shipped look, post-variant split.
+
+This variant exists to preserve the pre-Phase-4 visual contract: the
+rendered HTML must contain the same decorative bytes (color #1f4e5f
+teal, Liberation Sans body, italic subtitle, two-line dates, hairlines
+above .items + .brand, small-caps wordmark) as the monolithic
+``page.css.j2`` shipped on/after the Phase 2 typography polish.
+
+Variant template loader convention: ``render.py`` resolves
+``variants/<name>.css.j2`` and renders it with the LAYOUT singleton as
+context. Any new variant follows the same shape — extend ``_base``,
+override the ``decorative`` block.
+-#}
+{% extends "_base.css.j2" %}
+
+{% block decorative -%}
+/* Default variant — current shipped decorative styles (teal accent). */
+
+body {
+  font-family: "Liberation Sans", "DejaVu Sans", sans-serif;
+  font-size: 10.5pt;
+  color: #1a1a1a;
+  line-height: 1.45;
+}
+
+.title-block h1 {
+  font-size: 22pt;
+  letter-spacing: -0.01em;
+  color: #1a1a1a;
+  margin: 0;
+}
+
+.subtitle {
+  color: #666;
+  font-size: 10.5pt;
+  font-style: italic;
+  margin: 3mm 0 0;
+}
+
+/* QR placeholder — clean solid hairline border for the null branch. */
+.qr-placeholder {
+  border: 1pt solid #666;
+  font-size: 8pt;
+  color: #666;
+}
+
+/* ---- Meta block (day-of-total + dates) ---- */
+
+.meta {
+  margin: 6mm 0;
+  font-size: 11pt;
+}
+
+.day-of-total {
+  font-weight: 700;
+  font-size: 18pt;
+  color: #1f4e5f;
+  margin: 0 0 3mm;
+}
+
+/* Phase 2: dates split into two lines — primary (human) prominent,
+ * ISO secondary in small monospace. */
+.date-primary {
+  font-size: 11pt;
+  color: #333;
+  margin: 0;
+}
+
+.date-iso {
+  font-size: 8pt;
+  color: #888;
+  font-family: "Liberation Mono", "DejaVu Sans Mono", monospace;
+  margin: 0.5mm 0 0;
+}
+
+/* ---- Items ---- */
+
+/* Phase 2: a hairline rule + 4mm padding-top acts as the visual heading. */
+.items {
+  overflow: hidden; /* defensive guard — v1 does not paginate */
+  border-top: 0.5pt solid #ddd;
+  padding-top: 4mm;
+}
+
+.item {
+  border-bottom: 0.5pt solid #e5e5e5;
+}
+
+.item-label {
+  letter-spacing: 0;
+}
+
+/* Phase 2: thinner border (0.75pt matches body color), subtle border-radius
+ * for friendlier feel. WeasyPrint supports border-radius on print boxes. */
+.placeholder.checkbox {
+  border: 0.75pt solid #1a1a1a;
+  border-radius: 0.5mm;
+}
+
+/* ---- Footer ---- */
+
+.brand {
+  margin-top: 10mm;
+  border-top: 0.5pt solid #ddd;
+  padding-top: 3mm;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  color: #666;
+  font-size: 8.5pt;
+  font-weight: 500;
+}
+{%- endblock %}

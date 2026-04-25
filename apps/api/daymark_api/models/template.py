@@ -9,6 +9,15 @@ templates, so we force the caller to handle the consequences explicitly.
 ``is_active=False`` is the soft-delete marker: past ``page_instances``
 already embed ``template_version`` so historical rendering stays reproducible
 even after the template is deactivated.
+
+**3 PDF variants (Phase 4):** ``pdf_variant`` carries the closed-set
+design key (``default`` / ``corporate`` / ``elegant``) the renderer
+uses to select decorative CSS. The DB CHECK constraint
+``ck_templates_pdf_variant`` (migration 0007) is the source of truth
+for the closed set; the Pydantic ``PdfVariant`` literal and the
+:data:`daymark_pdf_engine.PDF_VARIANTS` tuple mirror it. Variants share
+the SAME layout — only decoration changes — so changing the column
+value is a renderer-only re-render, no per-row migration needed.
 """
 
 from __future__ import annotations
@@ -52,6 +61,12 @@ class Template(Base, UUIDPrimaryKey, TimestampMixin):
             renderer can rely on always getting a dict, never NULL.
         is_active: Soft-delete flag. Inactive templates stay in the DB
             (history integrity) but are filtered out of create/list UIs.
+        pdf_variant: Design variant for the rendered PDF —
+            ``'default'`` / ``'corporate'`` / ``'elegant'``. The DB
+            CHECK constraint ``ck_templates_pdf_variant`` (migration
+            0007) is the source of truth; the Pydantic literal mirrors
+            the enum. Defaults to ``'default'`` so existing rows render
+            with the original look until the user picks something else.
     """
 
     __tablename__ = "templates"
@@ -93,6 +108,16 @@ class Template(Base, UUIDPrimaryKey, TimestampMixin):
         nullable=False,
         default=True,
         server_default="true",
+    )
+    # 3 PDF variants (Phase 4 / migration 0007). The renderer reads
+    # this column at render time and picks the matching CSS variant.
+    # ``server_default='default'`` keeps existing rows on the original
+    # look post-migration without a backfill statement.
+    pdf_variant: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="default",
+        server_default="default",
     )
 
     user: Mapped["User"] = relationship("User", back_populates="templates")

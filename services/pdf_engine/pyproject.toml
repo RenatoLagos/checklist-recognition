@@ -25,11 +25,19 @@ build-backend = "hatchling.build"
 # so ``PackageLoader`` finds them under a non-editable install.
 # ``packages = ["daymark_pdf_engine"]`` alone ships the Python modules
 # but hatchling doesn't auto-include non-``.py`` assets.
+#
+# Phase 4 split (3 PDF variants): the monolithic ``page.css.j2`` was
+# replaced by ``_base.css.j2`` + ``variants/<name>.css.j2``. The
+# force-include list mirrors the new layout — every Jinja resource the
+# package loader needs at runtime is declared here.
 packages = ["daymark_pdf_engine"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "daymark_pdf_engine/templates/page.html.j2" = "daymark_pdf_engine/templates/page.html.j2"
-"daymark_pdf_engine/templates/page.css.j2" = "daymark_pdf_engine/templates/page.css.j2"
+"daymark_pdf_engine/templates/_base.css.j2" = "daymark_pdf_engine/templates/_base.css.j2"
+"daymark_pdf_engine/templates/variants/default.css.j2" = "daymark_pdf_engine/templates/variants/default.css.j2"
+"daymark_pdf_engine/templates/variants/corporate.css.j2" = "daymark_pdf_engine/templates/variants/corporate.css.j2"
+"daymark_pdf_engine/templates/variants/elegant.css.j2" = "daymark_pdf_engine/templates/variants/elegant.css.j2"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -524,9 +524,17 @@ async def render_page(
     data_uri = qr_data_uri(qr_png)
 
     try:
+        # Phase 4 (3 PDF variants): the template carries a closed-set
+        # ``pdf_variant`` column the renderer reads to pick decorative
+        # CSS. Variants share the same LAYOUT, so this is a pure
+        # decorative dispatch — no other render kwargs change. The DB
+        # CHECK constraint ``ck_templates_pdf_variant`` keeps the
+        # column inside the closed set, and the renderer also runtime-
+        # validates against ``PDF_VARIANTS`` (defense in depth).
         final_path = render_page_to_path(
             page_id=page.id,
             pdf_root=PDF_ROOT,
+            variant=template.pdf_variant,  # type: ignore[arg-type]
             template_title=template.title,
             template_subtitle=template.subtitle,
             template_language=template.language,

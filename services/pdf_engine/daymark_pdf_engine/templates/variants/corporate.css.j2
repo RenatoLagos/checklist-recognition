@@ -1,0 +1,140 @@
+{#-
+Corporate variant — formal, business-look.
+
+Decorative deltas vs default:
+- Navy #1e3a5f accent throughout (replacing teal #1f4e5f)
+- Title gets a navy underline rule (corporate report look)
+- Subtitle is straight (NOT italic) — straight typography reads formal
+- Day-of-total lives inside a tinted band: #f0f4f8 background +
+  navy left rule, block-level full-row width
+- Dates collapse to a single right-aligned line + small ISO under it
+- Items use zebra striping (.item:nth-child(even)) — no per-row dividers
+- Item rows get padding-left/right to host the zebra background
+  (vertical padding stays 2.5mm to preserve row height, see _base.css.j2)
+- Checkbox is square (no border-radius) and heavier (1pt, navy)
+- Footer carries a heavier navy top rule + uppercase navy text
+
+GEOMETRY LOCK: padding-top/padding-bottom on .item stays at 2.5mm
+inherited from the base. We override ONLY padding-left/right + the
+margin-trick to extend the zebra stripe to the row edges.
+-#}
+{% extends "_base.css.j2" %}
+
+{% block decorative -%}
+/* Corporate variant — navy accent, zebra rows, banded day-of-total. */
+
+body {
+  font-family: "Liberation Sans", "DejaVu Sans", sans-serif;
+  font-size: 11pt;
+  color: #1a1a1a;
+  line-height: 1.45;
+}
+
+.title-block h1 {
+  font-size: 22pt;
+  font-weight: 700;
+  color: #1e3a5f;
+  border-bottom: 1pt solid #1e3a5f;
+  padding-bottom: 2mm;
+  margin: 0;
+}
+
+.subtitle {
+  color: #555;
+  font-size: 11pt;
+  margin: 3mm 0 0;
+}
+
+/* QR placeholder — keep the solid hairline border in the null branch. */
+.qr-placeholder {
+  border: 1pt solid #666;
+  font-size: 8pt;
+  color: #666;
+}
+
+/* ---- Meta block (day-of-total + dates) ---- */
+
+.meta {
+  margin: 6mm 0;
+  padding: 0;
+  font-size: 11pt;
+}
+
+/* Day-of-total in a tinted band: full row width, navy left accent.
+ * Block-level — overrides the default 18pt teal text. */
+.day-of-total {
+  background: #f0f4f8;
+  border-left: 2pt solid #1e3a5f;
+  padding: 2.5mm 4mm;
+  margin: 0 0 4mm;
+  font-weight: 700;
+  font-size: 16pt;
+  color: #1e3a5f;
+}
+
+/* Single-line right-aligned dates — corporate is straight, not staggered. */
+.date-primary {
+  text-align: right;
+  font-size: 11pt;
+  color: #333;
+  margin: 4mm 0 0;
+}
+
+.date-iso {
+  text-align: right;
+  font-size: 9pt;
+  color: #888;
+  font-family: "Liberation Mono", "DejaVu Sans Mono", monospace;
+  margin: 0.5mm 0 0;
+}
+
+/* ---- Items ---- */
+
+/* Slightly heavier top rule than default (1pt vs 0.5pt). */
+.items {
+  overflow: hidden;
+  border-top: 1pt solid #d4dae0;
+  padding-top: 4mm;
+}
+
+/* Zebra striping replaces the per-row divider. The padding-left/right
+ * + negative margin trick extends the alternating background to the
+ * page edge inside the items column. Vertical padding stays 2.5mm
+ * (inherited via the base rule, with the shorthand re-spec'd here so
+ * the cascade lands the row at the same height — see _base.css.j2
+ * GEOMETRY LOCK comment).
+ *
+ * NOTE: .item rule is overridden as a shorthand. The base rule defined
+ * ``padding: 2.5mm 0`` — we replace with ``2.5mm 4mm`` + a counter
+ * margin so the row aligns with the items column edges. Both top + bottom
+ * stay at 2.5mm so vertical row height is unchanged. */
+.item {
+  padding: 2.5mm 4mm;
+  margin: 0 -4mm;
+  border-bottom: none;
+}
+
+.item:nth-child(even) {
+  background: #fafafa;
+}
+
+/* Heavier checkbox, square corners — businesslike. */
+.placeholder.checkbox {
+  border: 1pt solid #1e3a5f;
+  border-radius: 0;
+}
+
+/* ---- Footer ---- */
+
+.brand {
+  margin-top: 10mm;
+  border-top: 1pt solid #1e3a5f;
+  padding-top: 4mm;
+  text-align: center;
+  font-size: 9pt;
+  color: #1e3a5f;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+{%- endblock %}

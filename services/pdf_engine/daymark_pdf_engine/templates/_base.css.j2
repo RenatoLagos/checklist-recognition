@@ -1,0 +1,134 @@
+{#-
+Daymark printable page stylesheet — LAYOUT BASE.
+
+This file holds the layout-critical CSS that every variant MUST inherit
+unchanged. Dimensional rules are interpolated from the ``layout`` context
+variable populated by ``render.py`` from the ``LAYOUT`` singleton in
+``_layout.py`` — that module is the single source of truth for page
+geometry. Both ``roi.py`` (bbox emitter) and this template consume the
+same constants; any drift would mis-align the scan_engine's checkbox
+crops.
+
+Variants extend this template via ``{% extends "_base.css.j2" %}`` and
+override the ``decorative`` block at the bottom to add colors, fonts,
+font-sizes, weights, and decorative pseudo-elements. They MUST NOT
+re-declare any of the dimensional rules above the block — the layout
+contract belongs to LAYOUT, not the variant.
+
+Phase 4 split (3 PDF variants): the previous monolithic ``page.css.j2``
+was split into this base + three variant files (``variants/*.css.j2``)
+plus a thin shim at ``page.css.j2`` that extends the default variant
+for backwards compatibility with any caller that still loads the old
+name directly.
+
+Float values render as ``18.0mm`` rather than ``18mm`` — CSS treats
+both as identical, so this is cosmetic only.
+-#}
+/* Daymark printable page stylesheet — LAYOUT BASE.
+ *
+ * Loaded as a package resource by ``render.py`` and injected into the
+ * Jinja template via the ``css`` context variable. A Letter-specific
+ * ``@page`` block is emitted inline by the template when needed, so the
+ * default here is A4.
+ *
+ * Units are mm / in on purpose — print layout, not screen layout.
+ */
+
+@page {
+  size: A4;
+  margin: {{ layout.margin_top_mm }}mm {{ layout.margin_left_mm }}mm;
+}
+
+body {
+  margin: 0;
+}
+
+/* ---- Header ---- */
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8mm;
+}
+
+/* QR placeholder — fixed-size box reserved by LAYOUT. The rendered
+ * variant adds the visual border + decoration; this base only locks
+ * geometry so swapping ``.qr-placeholder`` for ``.qr-code`` is
+ * pixel-identical. */
+.qr-placeholder {
+  width: {{ layout.qr_size_mm }}mm;
+  height: {{ layout.qr_size_mm }}mm;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 1mm;
+}
+
+/* M6: rendered QR image — pixel-identical box to ``.qr-placeholder``
+ * so the swap is invisible to downstream layout. The ``border=2`` quiet
+ * zone emitted by the qrcode lib (see qr.py) handles the scannable
+ * margin, so no CSS border here. */
+.qr-code {
+  width: {{ layout.qr_size_mm }}mm;
+  height: {{ layout.qr_size_mm }}mm;
+  box-sizing: border-box;
+}
+
+/* ---- Items ---- */
+
+.items ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+/* Phase 3 fix: CSS Grid replaces flex for the row layout. WeasyPrint's
+ * flexbox implementation doesn't reliably stretch ``.item`` to 100% of
+ * the parent block, so ``flex: 1`` on the label and ``margin-left: auto``
+ * on the checkbox both fail to push the checkbox to the right edge —
+ * the row collapses to shrink-to-fit and the checkbox sits next to the
+ * label text. CSS Grid containers DO take 100% width of their parent
+ * block by default, and ``grid-template-columns: 1fr auto`` makes the
+ * label column fill all remaining space while the checkbox column
+ * sits flush at the right edge. WeasyPrint 63+ supports grid.
+ *
+ * GEOMETRY LOCK: ``padding: 2.5mm 0`` is the row geometry contract.
+ * Variants may override the LEFT/RIGHT padding (e.g. corporate's
+ * ``padding-left/right`` for zebra striping) but MUST keep
+ * ``padding-top: 2.5mm`` and ``padding-bottom: 2.5mm`` so vertical row
+ * height stays at 10mm and ROI bboxes from roi.py stay aligned. */
+.item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 4mm;
+  padding: 2.5mm 0;
+}
+
+.item-label {
+  font-size: 12pt;
+  line-height: 1.2;
+  /* Allow long labels to wrap inside their grid cell rather than
+   * overflowing into the checkbox column. */
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Checkbox placeholder — sits flush at the right edge of the row, at
+ * the start of the auto-sized grid column.
+ *
+ * GEOMETRY LOCK: ``width`` / ``height`` come from LAYOUT (5mm post-Phase
+ * 2). Variants override ``border`` style + ``border-radius`` for visual
+ * polish but MUST NOT touch the box dimensions — roi.py emits a 5mm
+ * crop and a different size here would mis-center every detection. */
+.placeholder.checkbox {
+  display: inline-block;
+  width: {{ layout.checkbox_size_mm }}mm;
+  height: {{ layout.checkbox_size_mm }}mm;
+  box-sizing: border-box;
+}
+
+/* ---- Decorative block — variants override this ---- */
+{% block decorative %}{% endblock %}

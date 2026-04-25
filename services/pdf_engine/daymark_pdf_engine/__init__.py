@@ -9,10 +9,19 @@ each layer in isolation without reaching into submodules.
 ``ItemType`` literal alias and the per-row ``type`` discriminator on
 :class:`RenderItem` / :class:`RoiInputItem` are gone. Every rendered
 item is implicitly a checkbox.
+
+**3 PDF variants (Phase 4):** :data:`PdfVariant`,
+:data:`PDF_VARIANTS`, and :data:`DEFAULT_VARIANT` are re-exported from
+:mod:`._variants` so the API layer can declare its Pydantic field type
+with ``from daymark_pdf_engine import PdfVariant`` and stay in sync —
+a single source of truth for the wire-level enum and the renderer-level
+dispatch key. Variants share the same LAYOUT and differ only in
+decorative CSS.
 """
 
 from __future__ import annotations
 
+from ._variants import DEFAULT_VARIANT, PDF_VARIANTS, PdfVariant
 from .context import RenderItem, build_context
 from .i18n import DEFAULT_LANG, STRINGS, get_strings
 from .io import render_page_to_path
@@ -46,4 +55,9 @@ __all__ = [
     "DEFAULT_LANG",
     "STRINGS",
     "get_strings",
+    # 3 PDF variants (Phase 4) — re-exported so the api layer can
+    # declare its Pydantic field type from a single source.
+    "PdfVariant",
+    "PDF_VARIANTS",
+    "DEFAULT_VARIANT",
 ]

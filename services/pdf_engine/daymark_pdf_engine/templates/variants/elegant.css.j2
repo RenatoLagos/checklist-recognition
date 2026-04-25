@@ -1,0 +1,141 @@
+{#-
+Elegant variant — refined, serif-led typography.
+
+Decorative deltas vs default:
+- Liberation Serif body (DejaVu Serif fallback)
+- Title is italic regular-weight — italic carries the emphasis
+- Bordeaux #7a3c3c accent (muted, refined)
+- Subtitle uses the sans-serif fallback intentionally to create a
+  typographic dialogue with the italic-serif title
+- Day-of-total in italic serif, centered meta block
+- Dates centered, italic serif single line + italic ISO under it
+- Section break: ornament glyph "· · ·" via ::before pseudo on .items
+  (replaces the hairline rule)
+- Item dividers are dotted 0.3pt — refined, not solid
+- Footer is italic serif on a dotted hairline
+- Checkbox is square (no rounding) at 0.5pt — refined geometry
+
+The dotted leader between the item label and the checkbox was considered
+but skipped for v1: WeasyPrint grid cells don't expand pseudos like flex
+containers, and a flex-inside-grid hack was deemed not worth the
+complexity. The dotted item-bottom rule + serif typography already
+signals refinement.
+
+GEOMETRY LOCK: same row padding-top/padding-bottom of 2.5mm as base.
+The ::before ornament on .items is non-dimensional (a single glyph in
+the heading band that LAYOUT already reserves at 2mm).
+-#}
+{% extends "_base.css.j2" %}
+
+{% block decorative -%}
+/* Elegant variant — serif typography, bordeaux accent, ornament glyphs. */
+
+body {
+  font-family: "Liberation Serif", "DejaVu Serif", serif;
+  font-size: 10.5pt;
+  color: #1a1a1a;
+  line-height: 1.5;
+}
+
+.title-block h1 {
+  font-size: 26pt;
+  font-style: italic;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  color: #1a1a1a;
+  margin: 0;
+}
+
+/* Sans-serif subtitle creates a dialogue with the italic-serif title. */
+.subtitle {
+  font-family: "Liberation Sans", "DejaVu Sans", sans-serif;
+  font-style: italic;
+  font-size: 11pt;
+  color: #555;
+  margin: 3mm 0 0;
+}
+
+/* QR placeholder — very fine border for refinement. */
+.qr-placeholder {
+  border: 0.3pt solid #999;
+  font-size: 8pt;
+  color: #999;
+}
+
+/* ---- Meta block (day-of-total + dates) ---- */
+
+.meta {
+  text-align: center;
+  margin: 8mm 0;
+  font-size: 11pt;
+}
+
+.day-of-total {
+  font-size: 22pt;
+  font-style: italic;
+  font-weight: 400;
+  color: #7a3c3c;
+  margin: 0 0 3mm;
+}
+
+.date-primary {
+  text-align: center;
+  font-size: 12pt;
+  font-style: italic;
+  color: #444;
+  margin: 0;
+}
+
+.date-iso {
+  text-align: center;
+  font-size: 9pt;
+  font-style: italic;
+  color: #999;
+  margin: 1mm 0 0;
+}
+
+/* ---- Items ---- */
+
+/* Replace hairline with an ornament glyph. The negative margin pulls
+ * the glyph up slightly so the visual heading lands inside the 2mm
+ * band LAYOUT already reserves above the items list. */
+.items {
+  overflow: hidden;
+  border-top: none;
+  padding-top: 4mm;
+  position: relative;
+}
+
+.items::before {
+  content: "\00B7 \00B7 \00B7";
+  display: block;
+  text-align: center;
+  color: #aaa;
+  font-size: 14pt;
+  letter-spacing: 0.5em;
+  margin: -4mm 0 6mm;
+}
+
+.item {
+  border-bottom: 0.3pt dotted #ccc;
+}
+
+/* Refined checkbox — half-point border, square corners. */
+.placeholder.checkbox {
+  border: 0.5pt solid #1a1a1a;
+  border-radius: 0;
+}
+
+/* ---- Footer ---- */
+
+.brand {
+  margin-top: 10mm;
+  border-top: 0.3pt dotted #ccc;
+  padding-top: 4mm;
+  text-align: center;
+  font-style: italic;
+  font-size: 10pt;
+  color: #666;
+  font-weight: 400;
+}
+{%- endblock %}

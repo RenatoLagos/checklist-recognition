@@ -32,3 +32,6 @@ packages = ["daymark_scan_engine"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "slow: e2e fixture-based tests that require committed fixture images",
+]

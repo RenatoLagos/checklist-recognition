@@ -145,24 +145,39 @@ body {
   margin: 0;
 }
 
+/* Phase 3 fix: CSS Grid replaces flex for the row layout. WeasyPrint's
+ * flexbox implementation doesn't reliably stretch ``.item`` to 100% of
+ * the parent block, so ``flex: 1`` on the label and ``margin-left: auto``
+ * on the checkbox both fail to push the checkbox to the right edge —
+ * the row collapses to shrink-to-fit and the checkbox sits next to the
+ * label text. CSS Grid containers DO take 100% width of their parent
+ * block by default, and ``grid-template-columns: 1fr auto`` makes the
+ * label column fill all remaining space while the checkbox column
+ * sits flush at the right edge. WeasyPrint 63+ supports grid. */
 .item {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto;
   align-items: center;
-  gap: 4mm;
+  column-gap: 4mm;
   padding: 2.5mm 0;
   border-bottom: 0.5pt solid #e5e5e5;
 }
 
 .item-label {
-  flex: 1;
   font-size: 12pt;
   line-height: 1.2;
   letter-spacing: 0;
+  /* Allow long labels to wrap inside their grid cell rather than
+   * overflowing into the checkbox column. */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
-/* Checkbox placeholder — sits to the right of the label in the item row.
- * Post-M7 polish (ADR-039 promoted): checkbox is the only item type, so
- * the previous ``.placeholder.underline`` / ``.placeholder.number-box``
+/* Checkbox placeholder — sits flush at the right edge of the row, at
+ * the start of the auto-sized grid column.
+ *
+ * Post-M7 polish (ADR-039 promoted): checkbox is the only item type,
+ * so the previous ``.placeholder.underline`` / ``.placeholder.number-box``
  * blocks are gone.
  *
  * Phase 2: thinner border (0.75pt matches body color), subtle
@@ -175,12 +190,6 @@ body {
   border: 0.75pt solid #1a1a1a;
   border-radius: 0.5mm;
   box-sizing: border-box;
-  /* Push to right edge of the flex row — defensive against any
-   * WeasyPrint flex quirk where ``.item-label { flex: 1 }`` alone
-   * doesn't stretch the container to the available width.
-   * ``margin-left: auto`` reliably right-aligns the checkbox. */
-  margin-left: auto;
-  flex-shrink: 0;
 }
 
 /* ---- Footer ---- */

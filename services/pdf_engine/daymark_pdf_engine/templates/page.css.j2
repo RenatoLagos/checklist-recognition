@@ -1,5 +1,5 @@
 {#-
-Daymark printable page stylesheet — Jinja-templated (post-M7 polish).
+Daymark printable page stylesheet — Jinja-templated (Phase 2 polish).
 
 Dimensions are interpolated from the ``layout`` context variable, which
 ``render.py`` populates with ``daymark_pdf_engine._layout.LAYOUT``.
@@ -19,8 +19,13 @@ default here is A4.
 
 Float values render as ``18.0mm`` rather than ``18mm`` — CSS treats
 both as identical, so this is cosmetic only.
+
+Phase 2 visual polish (typography + accent color #1f4e5f teal-blue,
+hairline rules above .items + .brand, italic subtitle, two-line dates,
+small-caps wordmark). Units are pt for type, mm for boxes, in for
+Letter @page.
 -#}
-/* Daymark printable page stylesheet (M5).
+/* Daymark printable page stylesheet (M5 + Phase 2 polish).
  *
  * Loaded as a package resource by ``render.py`` and injected into the
  * Jinja template via the ``css`` context variable. A Letter-specific
@@ -37,8 +42,9 @@ both as identical, so this is cosmetic only.
 
 body {
   font-family: "Liberation Sans", "DejaVu Sans", sans-serif;
-  font-size: 10pt;
-  color: #111;
+  font-size: 10.5pt;
+  color: #1a1a1a;
+  line-height: 1.45;
   margin: 0;
 }
 
@@ -52,24 +58,27 @@ body {
 }
 
 .title-block h1 {
-  font-size: 18pt;
+  font-size: 22pt;
+  letter-spacing: -0.01em;
+  color: #1a1a1a;
   margin: 0;
 }
 
 .subtitle {
-  color: #555;
-  font-size: 11pt;
-  margin: 2mm 0 0;
+  color: #666;
+  font-size: 10.5pt;
+  font-style: italic;
+  margin: 3mm 0 0;
 }
 
 /* QR placeholder — fixed-size dotted rectangle in the top-right corner.
  * M5 only reserves the space; M6 replaces it with the real QR image
- * when ``qr_data_uri`` is wired. Kept unchanged for the null branch
- * (unit tests, CLI preview, ad-hoc pages without router orchestration). */
+ * when ``qr_data_uri`` is wired. Phase 2: cleaner solid hairline
+ * border for the null branch (was 1.5px dotted). */
 .qr-placeholder {
   width: {{ layout.qr_size_mm }}mm;
   height: {{ layout.qr_size_mm }}mm;
-  border: 1.5px dotted #666;
+  border: 1pt solid #666;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -97,28 +106,37 @@ body {
 }
 
 .day-of-total {
-  font-weight: 600;
-  font-size: 14pt;
-  margin: 0 0 2mm;
+  font-weight: 700;
+  font-size: 18pt;
+  color: #1f4e5f;
+  margin: 0 0 3mm;
 }
 
-.dates {
+/* Phase 2: dates split into two lines — primary (human) prominent,
+ * ISO secondary in small monospace. The old ``.dates`` paragraph with
+ * a middot separator is gone. */
+.date-primary {
+  font-size: 11pt;
   color: #333;
   margin: 0;
 }
 
-/* ---- Items ---- */
-
-.items {
-  overflow: hidden; /* defensive guard — v1 does not paginate */
+.date-iso {
+  font-size: 8pt;
+  color: #888;
+  font-family: "Liberation Mono", "DejaVu Sans Mono", monospace;
+  margin: 0.5mm 0 0;
 }
 
-.items h2 {
-  font-size: 12pt;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: #444;
-  margin: 0 0 3mm;
+/* ---- Items ---- */
+
+/* Phase 2: the items heading element is gone (was an h2 in M5/M6).
+ * A hairline rule + 4mm padding-top acts as the visual heading — the
+ * list is its own header now. */
+.items {
+  overflow: hidden; /* defensive guard — v1 does not paginate */
+  border-top: 0.5pt solid #ddd;
+  padding-top: 4mm;
 }
 
 .items ul {
@@ -131,23 +149,29 @@ body {
   display: flex;
   align-items: center;
   gap: 4mm;
-  padding: 2mm 0;
-  border-bottom: 0.3pt dashed #ccc;
+  padding: 2.5mm 0;
+  border-bottom: 0.5pt solid #e5e5e5;
 }
 
 .item-label {
   flex: 1;
+  letter-spacing: 0;
 }
 
 /* Checkbox placeholder — sits to the right of the label in the item row.
  * Post-M7 polish (ADR-039 promoted): checkbox is the only item type, so
  * the previous ``.placeholder.underline`` / ``.placeholder.number-box``
- * blocks are gone. */
+ * blocks are gone.
+ *
+ * Phase 2: thinner border (0.75pt matches body color), subtle
+ * border-radius for friendlier feel. WeasyPrint supports
+ * border-radius on print boxes. */
 .placeholder.checkbox {
   display: inline-block;
   width: {{ layout.checkbox_size_mm }}mm;
   height: {{ layout.checkbox_size_mm }}mm;
-  border: 1px solid #111;
+  border: 0.75pt solid #1a1a1a;
+  border-radius: 0.5mm;
   box-sizing: border-box;
 }
 
@@ -155,7 +179,12 @@ body {
 
 .brand {
   margin-top: 10mm;
+  border-top: 0.5pt solid #ddd;
+  padding-top: 3mm;
   text-align: center;
-  color: #888;
-  font-size: 8pt;
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  color: #666;
+  font-size: 8.5pt;
+  font-weight: 500;
 }

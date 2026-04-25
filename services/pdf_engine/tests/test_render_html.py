@@ -61,11 +61,23 @@ def test_render_html_contains_day_of_total_english() -> None:
 
 
 def test_render_html_contains_iso_and_display_date() -> None:
-    """Spec pdf-content-a requirement 4 — both dates present."""
+    """Spec pdf-content-a requirement 4 — both dates present.
+
+    Phase 2: dates render as two paragraphs — primary (human-readable)
+    in ``.date-primary`` and ISO in ``.date-iso``. The middot
+    separator + ``iso_date_label`` strong-tag pattern is gone.
+    """
 
     html = render_html(_ctx())
     assert "2026-04-23" in html
     assert "23 de abril de 2026" in html
+    # Phase 2: two-paragraph dates structure is wired.
+    assert 'class="date-primary"' in html
+    assert 'class="date-iso"' in html
+    # The dropped ``iso_date_label`` key MUST NOT appear in the output —
+    # if a regression re-introduces the "ISO:" prefix, this fires.
+    assert "Fecha ISO" not in html
+    assert "ISO date" not in html
 
 
 def test_render_html_has_checkbox_placeholders() -> None:
@@ -92,10 +104,47 @@ def test_render_html_contains_qr_placeholder() -> None:
 
 
 def test_render_html_contains_footer_brand() -> None:
-    """Spec pdf-content-a requirement 7 — minimal Daymark footer."""
+    """Spec pdf-content-a requirement 7 — minimal Daymark footer.
+
+    Phase 2: the footer wordmark gets a small-caps treatment via CSS
+    (``text-transform: uppercase`` + ``letter-spacing``). The string in
+    i18n stays "Daymark"; the typographic transform is purely visual.
+    """
 
     html = render_html(_ctx())
     assert "Daymark" in html
+    # Phase 2 sanity: the small-caps rule ships in the embedded CSS.
+    assert "text-transform: uppercase" in html
+
+
+def test_render_html_drops_items_heading() -> None:
+    """Phase 2: the ``<h2>{{ t.items_heading }}</h2>`` is gone.
+
+    The thin rule above ``.items`` (``border-top``) replaces the explicit
+    heading visually. If a regression re-introduces the ``<h2>``, the
+    Spanish heading value or an actual ``<h2>`` element would appear.
+
+    NOTE: the bare substring ``"Items"`` legitimately appears in CSS
+    comments inside the embedded ``<style>`` block — we DON'T assert on
+    that. The contract is that no ``<h2>`` element is rendered into the
+    body and the user-facing heading string ``Ítems`` (es) is gone.
+    """
+
+    html = render_html(_ctx())
+    # Spanish heading value that the en branch would also expose if used.
+    assert "Ítems" not in html
+    # And no ``<h2>`` anywhere in the rendered template.
+    assert "<h2>" not in html
+    assert "</h2>" not in html
+
+    # English branch — re-render with template_language='en' to confirm
+    # no items_heading string slips through there either.
+    html_en = render_html(_ctx(template_language="en"))
+    # The en value would have been "Items" in an ``<h2>``; the only
+    # legitimate "Items" matches now live inside the CSS comment block,
+    # so we check there's no ``<h2>`` (DOM-level).
+    assert "<h2>" not in html_en
+    assert "</h2>" not in html_en
 
 
 def test_render_html_injects_css_into_style_block() -> None:

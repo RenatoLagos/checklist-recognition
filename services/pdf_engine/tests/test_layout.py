@@ -36,11 +36,17 @@ def test_layout_singleton_is_page_layout_instance() -> None:
     assert isinstance(LAYOUT, PageLayout)
 
 
-def test_layout_phase1_values_unchanged() -> None:
-    """Phase 1 refactor preserves every dimension verbatim from roi.py.
+def test_layout_phase2_values() -> None:
+    """Phase 2 polish bumps checkbox/row size + drops items_heading band.
 
-    A failing assertion here is the canary for Phase 2 — updating the
-    expected value is intentional and pairs with a visual-style bump.
+    Phase 1 baseline: checkbox 4.5mm, row 7.5mm, items_heading 7.5mm.
+    Phase 2 bump: checkbox 5.0mm (easier to mark by hand), row 9.0mm
+    (more breathing room), items_heading 2.0mm (the ``<h2>`` is gone;
+    a thin rule above ``.items`` replaces it).
+
+    A failing assertion here is the canary for the next visual-style
+    bump — updating the expected value is intentional and pairs with
+    a layout change in lockstep across roi.py + page.css.j2.
     """
 
     assert LAYOUT.margin_top_mm == 18.0
@@ -50,9 +56,9 @@ def test_layout_phase1_values_unchanged() -> None:
     assert LAYOUT.header_height_mm == 30.0
     assert LAYOUT.qr_size_mm == 30.0
     assert LAYOUT.meta_height_mm == 23.0
-    assert LAYOUT.items_heading_height_mm == 7.5
-    assert LAYOUT.item_row_height_mm == 7.5
-    assert LAYOUT.checkbox_size_mm == 4.5
+    assert LAYOUT.items_heading_height_mm == 2.0
+    assert LAYOUT.item_row_height_mm == 9.0
+    assert LAYOUT.checkbox_size_mm == 5.0
 
 
 def _ctx() -> dict[str, object]:

@@ -50,15 +50,11 @@ type left.
 
   <section class="meta">
     <p class="day-of-total">{{ day_of_total }}</p>
-    <p class="dates">
-      <strong>{{ t.date_label }}:</strong> {{ display_date }}
-      &middot;
-      <strong>{{ t.iso_date_label }}:</strong> {{ iso_date }}
-    </p>
+    <p class="date-primary"><strong>{{ t.date_label }}:</strong> {{ display_date }}</p>
+    <p class="date-iso">{{ iso_date }}</p>
   </section>
 
   <section class="items">
-    <h2>{{ t.items_heading }}</h2>
     <ul>
       {%- for item in items %}
       <li class="item item--checkbox">

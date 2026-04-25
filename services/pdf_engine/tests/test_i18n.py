@@ -67,18 +67,26 @@ def test_i18n_key_parity_between_locales() -> None:
 
 
 def test_all_spec_required_keys_present() -> None:
-    """Spec i18n-a — the post-checkbox-only key contract is present in both locales.
+    """Spec i18n-a — the post-Phase-2 key contract is present in both locales.
 
     Post-M7 polish (ADR-039 promoted): ``text_hint`` and
     ``number_hint`` were removed alongside the type discriminator
-    they served. The remaining contract is 8 keys.
+    they served.
+
+    Phase 2 polish: ``items_heading`` and ``iso_date_label`` were
+    removed because the rendered template no longer emits an
+    ``<h2>`` for the items section (a thin rule replaces it) and the
+    dates render as two unlabelled lines (``.date-primary`` +
+    ``.date-iso``). The remaining contract is 6 keys.
+
+    NOTE: ``qr_alt`` is omitted from this required set on purpose —
+    it's an a11y attribute on the QR ``<img>`` / ``<div>`` and isn't a
+    visible-string contract.
     """
 
     required_keys = {
         "day_of_total",
         "date_label",
-        "iso_date_label",
-        "items_heading",
         "qr_placeholder_label",
         "footer_brand",
         "checkbox_hint",

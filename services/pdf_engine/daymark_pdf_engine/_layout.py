@@ -68,20 +68,25 @@ class PageLayout:
     # (~10pt) stack — total ~23mm.
     meta_height_mm: float = 23.0  # 6 + 11 + 6
 
-    # Items heading: ``.items h2`` at 12pt + 3mm bottom margin.
-    items_heading_height_mm: float = 7.5  # 4.5 + 3
+    # Items heading: post-Phase-2, the ``<h2>`` is replaced by a thin
+    # rule (``border-top``) above ``.items`` plus a small ``padding-top``.
+    # Only ~2mm of vertical space contributes to the items_top offset
+    # (the hairline + 4mm padding-top that adds visual breathing room
+    # already lives inside the row band). 2mm captures the
+    # rule + slight gap — see Phase-2 polish notes.
+    items_heading_height_mm: float = 2.0
 
-    # Per-item row: ``.item li`` carries 2mm top + 2mm bottom padding
-    # around a flex row whose height tracks the tallest child. The
-    # text label (1em ≈ 3.5mm at 10pt) is the tallest by a hair, so the
-    # total row height is ~7.5mm. The dashed bottom-border is sub-mm
-    # and folded in below for safety.
-    item_row_height_mm: float = 7.5
+    # Per-item row: ``.item li`` carries 2.5mm top + 2.5mm bottom
+    # padding around a flex row whose height tracks the tallest child.
+    # Phase 2: the checkbox grows to 5mm, label gets line-height 1.45,
+    # and padding bumps to 2.5mm — the contributing row height in the
+    # vertical stack is 9mm.
+    item_row_height_mm: float = 9.0
 
-    # Checkbox geometry — ``.placeholder.checkbox``: 4.5mm square. Sits
-    # at the rightmost end of the ``.item`` flex row, gap 4mm from the
-    # label.
-    checkbox_size_mm: float = 4.5
+    # Checkbox geometry — ``.placeholder.checkbox``: 5mm square (Phase 2
+    # bump from 4.5mm so it's easier to mark by hand). Sits at the
+    # rightmost end of the ``.item`` flex row, gap 4mm from the label.
+    checkbox_size_mm: float = 5.0
 
 
 # Module-level singleton consumed by both ``roi.py`` and the CSS Jinja

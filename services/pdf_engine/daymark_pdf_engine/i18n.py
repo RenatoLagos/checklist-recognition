@@ -28,8 +28,6 @@ STRINGS: Final[Mapping[str, Mapping[str, str]]] = {
     "es": {
         "day_of_total": "Día {n} de {m}",
         "date_label": "Fecha",
-        "iso_date_label": "Fecha ISO",
-        "items_heading": "Ítems",
         "qr_placeholder_label": "Código QR",
         "qr_alt": "Código QR de la página",
         "footer_brand": "Daymark",
@@ -39,8 +37,6 @@ STRINGS: Final[Mapping[str, Mapping[str, str]]] = {
     "en": {
         "day_of_total": "Day {n} of {m}",
         "date_label": "Date",
-        "iso_date_label": "ISO date",
-        "items_heading": "Items",
         "qr_placeholder_label": "QR code",
         "qr_alt": "Page QR code",
         "footer_brand": "Daymark",

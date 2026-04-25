@@ -106,12 +106,13 @@ COPY --from=builder --chown=node:node /repo/apps/web/.next/static ./apps/web/.ne
 # is tiny — copy it over.
 COPY --from=builder --chown=node:node /repo/apps/web/package.json ./apps/web/package.json
 
-# NOTE: apps/web/public/ does not exist in this milestone. When it is added,
-# uncomment the following line to ship static assets into the runtime image:
-#
-#     COPY --from=builder --chown=node:node /repo/apps/web/public ./apps/web/public
-#
-# (Leaving it commented avoids a hard COPY failure on missing source.)
+# Static assets — public/pdf-previews/{default,corporate,elegant}.png are
+# served as <Image src="/pdf-previews/X.png"> by PdfVariantPickerDialog
+# (next/image). Next.js serves files under public/ at the URL root, but
+# only when they are in the runtime image — without this COPY, requests
+# to /pdf-previews/*.png return 404 and the picker modal shows broken
+# image icons.
+COPY --from=builder --chown=node:node /repo/apps/web/public ./apps/web/public
 
 USER node
 

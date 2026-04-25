@@ -3,10 +3,10 @@
 The scan pipeline (M7 / ADR-041) needs deterministic checkbox geometry
 to crop the right region out of a photographed page. Rather than build a
 separate "scan layout" template, we compute the bbox from the SAME
-layout assumptions ``page.html.j2`` + ``page.css`` use to render the
-PDF. As long as those assumptions stay frozen in lockstep, the bbox we
-emit at render time matches the position of the checkbox the user
-eventually fills in with a pen.
+layout assumptions ``page.html.j2`` + ``page.css.j2`` use to render the
+PDF — both consume from ``_layout.LAYOUT``. As long as that singleton
+stays the source of truth, the bbox we emit at render time matches the
+position of the checkbox the user eventually fills in with a pen.
 
 **Checkbox-only invariant (post-M7 polish, ADR-039 promoted):** every
 item passed in is a checkbox, so this module no longer filters by type
@@ -14,19 +14,17 @@ and the ``RoiInputItem`` DTO no longer carries a type discriminator.
 The list-of-items contract still matters because vertical position is a
 function of how many rows precede a given item.
 
-Coupling ledger (must move together):
-* ``@page`` margins in ``page.css`` — top/bottom 18mm, left/right 16mm.
-* Header height — h1 (18pt) + subtitle (11pt) + QR-block height
-  (30mm).
-* Meta block — 6mm top margin + day-of-total (14pt + 2mm) + dates
-  (10pt) + 6mm bottom margin.
-* Items section — h2 (12pt) + 3mm bottom margin, then ``<ul>`` of
-  items with row padding 2mm above + 2mm below + 1px dashed border.
-* Checkbox — 4.5mm × 4.5mm; sits at the right edge of the item row.
+Coupling ledger: dimensional values are consumed from
+``_layout.LAYOUT`` — the single source of truth shared with
+``page.css.j2`` (rendered via Jinja in ``render.py``). See that module
+for the canonical field definitions and per-value reasoning.
 
-Constants below mirror those values exactly. A change to ``page.css``
-that affects layout MUST be paired with a constant update here AND a
-fixture-frozen test (test_roi.py) that re-locks the bbox values.
+A change to ``LAYOUT`` propagates automatically to both this module and
+the CSS template. Tests in ``test_roi.py`` pin the geometric SHAPE
+(monotonic y-offset, bbox in [0, 1], etc.) rather than exact bbox
+values, so a deliberate dimension bump won't trip them — but a
+fixture-frozen drift test (``test_layout.py``) catches templating
+regressions end-to-end.
 
 The function is pure — no I/O, no clock, no logging. Same inputs always
 produce byte-identical output. Tests can therefore lock the dict shape
@@ -38,59 +36,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
+from ._layout import LAYOUT
+
 
 # ---------------------------------------------------------------------------
 # Paper dimensions (mm) — A4 + Letter only, matching the renderer's
 # supported set. WeasyPrint's ``@page { size: Letter }`` produces
-# 215.9 × 279.4mm; A4 is 210 × 297mm.
+# 215.9 × 279.4mm; A4 is 210 × 297mm. These are PHYSICAL paper sizes,
+# not layout choices, so they live here rather than on ``LAYOUT``.
 # ---------------------------------------------------------------------------
 
 _PAPER_DIMS_MM: dict[str, tuple[float, float]] = {
     "A4": (210.0, 297.0),
     "Letter": (215.9, 279.4),
 }
-
-
-# ---------------------------------------------------------------------------
-# Layout constants — frozen from page.css + page.html.j2 (M5/M6).
-# Anything that affects vertical position of an item row must live here.
-# ---------------------------------------------------------------------------
-
-# Page margins per @page rule. A4 uses 18/16; Letter uses .75in/.6in,
-# which converts to ~19.05/15.24mm — close enough to A4 that we keep
-# a single constant pair (the bbox is page-relative anyway, so the
-# downstream scan_engine consumer normalizes against the actual paper
-# size it sees in the photograph).
-_MARGIN_TOP_MM = 18.0
-_MARGIN_BOTTOM_MM = 18.0
-_MARGIN_LEFT_MM = 16.0
-_MARGIN_RIGHT_MM = 16.0
-
-# Header band: title + subtitle live in a flex row alongside a 30mm QR
-# block. The whole .page-header occupies whichever is taller — in
-# practice the QR block dominates because 30mm > the 18pt title +
-# 11pt subtitle stack.
-_HEADER_HEIGHT_MM = 30.0
-
-# Meta block: the .meta section between header and items. h1.subtitle
-# adds 2mm; .meta carries 6mm top + 6mm bottom plus its own height
-# (~14pt day-of-total + 2mm + 10pt dates ≈ 11mm).
-_META_HEIGHT_MM = 6.0 + 11.0 + 6.0
-
-# Items heading: h2 at 12pt + 3mm bottom margin (page.css line ~96).
-_ITEMS_HEADING_HEIGHT_MM = 4.5 + 3.0
-
-# Per-item row: the .item li carries 2mm top + 2mm bottom padding
-# around a flex row whose height tracks the tallest child. The text
-# placeholder (1em ≈ 3.5mm at 10pt) is the tallest by a hair, so the
-# total row height is ~7.5mm. The dashed bottom-border is sub-mm and
-# folded in below for safety.
-_ITEM_ROW_HEIGHT_MM = 7.5
-
-# Checkbox geometry — page.css ``.placeholder.checkbox``: 4.5mm square.
-# Sits at the rightmost end of the .item flex row, gap 4mm from the
-# label.
-_CHECKBOX_SIZE_MM = 4.5
 
 
 # ---------------------------------------------------------------------------
@@ -133,7 +92,8 @@ def compute_roi_map(
     """Compute per-item ROI bboxes for a printed page.
 
     Mirrors the layout assumptions baked into ``page.html.j2`` and
-    ``page.css``. Returns a dict keyed by stringified
+    ``page.css.j2`` (both consume ``_layout.LAYOUT``). Returns a dict
+    keyed by stringified
     ``template_item_id`` whose values are ``{x, y, w, h}`` in
     page-relative fractions on ``[0, 1]``.
 
@@ -178,20 +138,22 @@ def compute_roi_map(
     # top). Everything above the items <ul> contributes a fixed band:
     #   margin-top + header + meta + items-heading
     items_top_mm = (
-        _MARGIN_TOP_MM
-        + _HEADER_HEIGHT_MM
-        + _META_HEIGHT_MM
-        + _ITEMS_HEADING_HEIGHT_MM
+        LAYOUT.margin_top_mm
+        + LAYOUT.header_height_mm
+        + LAYOUT.meta_height_mm
+        + LAYOUT.items_heading_height_mm
     )
 
     # Right edge of the content column (mm from page left). Checkboxes
     # sit flush against this edge.
-    content_right_mm = page_w_mm - _MARGIN_RIGHT_MM
+    content_right_mm = page_w_mm - LAYOUT.margin_right_mm
 
     # Centre the checkbox vertically within its row. Row height includes
     # the 2mm top + 2mm bottom padding; the checkbox itself is 4.5mm so
     # the half-gap is (row_height - checkbox_size) / 2.
-    half_gap_mm = max(0.0, (_ITEM_ROW_HEIGHT_MM - _CHECKBOX_SIZE_MM) / 2.0)
+    half_gap_mm = max(
+        0.0, (LAYOUT.item_row_height_mm - LAYOUT.checkbox_size_mm) / 2.0
+    )
 
     out: dict[str, dict[str, float]] = {}
 
@@ -200,15 +162,15 @@ def compute_roi_map(
     # but with the contract above (filtered + sorted), the two are
     # identical. We iterate over the input list directly.
     for row_idx, item in enumerate(items):
-        row_top_mm = items_top_mm + row_idx * _ITEM_ROW_HEIGHT_MM
+        row_top_mm = items_top_mm + row_idx * LAYOUT.item_row_height_mm
         checkbox_top_mm = row_top_mm + half_gap_mm
-        checkbox_left_mm = content_right_mm - _CHECKBOX_SIZE_MM
+        checkbox_left_mm = content_right_mm - LAYOUT.checkbox_size_mm
 
         bbox = {
             "x": checkbox_left_mm / page_w_mm,
             "y": checkbox_top_mm / page_h_mm,
-            "w": _CHECKBOX_SIZE_MM / page_w_mm,
-            "h": _CHECKBOX_SIZE_MM / page_h_mm,
+            "w": LAYOUT.checkbox_size_mm / page_w_mm,
+            "h": LAYOUT.checkbox_size_mm / page_h_mm,
         }
         out[str(item.template_item_id)] = bbox
 

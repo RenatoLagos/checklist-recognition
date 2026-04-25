@@ -1,3 +1,25 @@
+{#-
+Daymark printable page stylesheet — Jinja-templated (post-M7 polish).
+
+Dimensions are interpolated from the ``layout`` context variable, which
+``render.py`` populates with ``daymark_pdf_engine._layout.LAYOUT``.
+THAT MODULE is the single source of truth for page geometry — anything
+that affects vertical position of an item row (margins, header, meta,
+items heading, row height, checkbox size, QR size) lives there.
+
+Non-dimensional properties (colors, fonts, font-sizes, weights,
+text-transform, etc.) stay verbatim — those are visual choices that
+don't couple with the ROI emitter.
+
+Loaded as a Jinja template by ``render.py`` and injected into the HTML
+template via the ``css`` context variable (with ``|safe`` because the
+CSS is trusted package data, not user input). A Letter-specific
+``@page`` block is emitted inline by ``page.html.j2`` when needed; the
+default here is A4.
+
+Float values render as ``18.0mm`` rather than ``18mm`` — CSS treats
+both as identical, so this is cosmetic only.
+-#}
 /* Daymark printable page stylesheet (M5).
  *
  * Loaded as a package resource by ``render.py`` and injected into the
@@ -10,7 +32,7 @@
 
 @page {
   size: A4;
-  margin: 18mm 16mm;
+  margin: {{ layout.margin_top_mm }}mm {{ layout.margin_left_mm }}mm;
 }
 
 body {
@@ -45,8 +67,8 @@ body {
  * when ``qr_data_uri`` is wired. Kept unchanged for the null branch
  * (unit tests, CLI preview, ad-hoc pages without router orchestration). */
 .qr-placeholder {
-  width: 30mm;
-  height: 30mm;
+  width: {{ layout.qr_size_mm }}mm;
+  height: {{ layout.qr_size_mm }}mm;
   border: 1.5px dotted #666;
   display: flex;
   align-items: flex-end;
@@ -62,8 +84,8 @@ body {
  * zone emitted by the qrcode lib (see qr.py) handles the scannable
  * margin, so no CSS border here. */
 .qr-code {
-  width: 30mm;
-  height: 30mm;
+  width: {{ layout.qr_size_mm }}mm;
+  height: {{ layout.qr_size_mm }}mm;
   box-sizing: border-box;
 }
 
@@ -123,8 +145,8 @@ body {
  * blocks are gone. */
 .placeholder.checkbox {
   display: inline-block;
-  width: 4.5mm;
-  height: 4.5mm;
+  width: {{ layout.checkbox_size_mm }}mm;
+  height: {{ layout.checkbox_size_mm }}mm;
   border: 1px solid #111;
   box-sizing: border-box;
 }

@@ -8,7 +8,7 @@ block IS trusted (ships with the package) and is interpolated via the
 
 Paper size lives entirely in CSS ``@page`` rules so WeasyPrint observes
 them. We emit a Letter-specific override when the template calls for it;
-the default A4 page rule ships in ``page.css``.
+the default A4 page rule ships in ``page.css.j2``.
 
 **Checkbox-only invariant (post-M7 polish, ADR-039 promoted):** every
 item row renders a single checkbox cell. The previous per-type

@@ -9,7 +9,7 @@ a history of attempts (the history lives in ``scans``).
 A result can come from three sources:
 
 * ``cv`` — the computer-vision worker ticked a checkbox off the photo.
-* ``ocr`` — the text/number extractor read the handwriting.
+* ``ocr`` — reserved for future text/number ingestion (no v1 surface).
 * ``manual`` — the user entered or corrected the value directly.
 
 ``source`` is guarded by a named CHECK (``ck_item_results_source``).
@@ -19,10 +19,13 @@ edited by the user is still recorded with ``source='cv'`` but
 ``corrected_manually=True``. This lets analytics distinguish "the CV
 pipeline nailed it" from "the CV pipeline got it wrong and we fixed it".
 
-The three ``value_*`` columns are all nullable because different template
-item types carry their answer in different typed columns (checkbox =
-bool, text = string, number = numeric). Exactly one is meaningful per
-row, inferred from the corresponding ``template_item.type``.
+**Checkbox-only invariant (post-M7 polish, ADR-039 promoted):**
+v1 carries a single checkbox value column — ``value_bool`` is NOT NULL
+and is the only ``value_*`` column on the table. Migration 0006
+dropped ``value_text`` and ``value_number`` plus the
+``ck_item_results_exactly_one_value`` CHECK that previously enforced
+the polymorphic exactly-one-of contract. See ``docs/DB_SCHEMA.md`` and
+the ``polish-checkbox-only`` archive for the rationale.
 """
 
 from __future__ import annotations
@@ -44,27 +47,24 @@ if TYPE_CHECKING:
 
 
 class ItemResult(Base, UUIDPrimaryKey, CreatedAtMixin):
-    """Final value for one template item on one page instance.
+    """Final checkbox value for one template item on one page instance.
 
     Attributes:
         page_instance_id: FK to :class:`PageInstance`. ``ON DELETE
-            RESTRICT`` — losing the page without archiving results first
-            would erase the primary signal for analytics.
+            CASCADE`` (set by M4 migration 0002) — deleting a page
+            cleans up its child results in the same round-trip.
         template_item_id: FK to :class:`TemplateItem`. ``ON DELETE
             RESTRICT`` — the item defines what the value *means*
-            (type, label); deleting it without handling its results
-            would strand numbers with no unit.
+            (label); deleting it without handling its results would
+            strand orphan rows.
         scan_id: FK to :class:`Scan`. Nullable and ``ON DELETE SET
             NULL`` — manual-entry rows have no scan, and a scan can be
             deleted (e.g. user-purged a photo) without destroying the
             result it produced.
-        value_bool: Set when ``template_item.type == 'checkbox'``.
-        value_text: Set when ``template_item.type == 'text'``.
-        value_number: Set when ``template_item.type == 'number'``.
-            Numeric (arbitrary precision) to avoid float surprises in
-            later aggregations.
+        value_bool: The checkbox value. NOT NULL (post-M7 polish):
+            every row carries a boolean answer.
         confidence: Worker-reported confidence (0.0 — 1.0) when source
-            is ``cv`` or ``ocr``. Nullable for ``manual``.
+            is ``cv``. Nullable for ``manual``.
         source: One of ``cv`` / ``ocr`` / ``manual``. Enforced by
             ``ck_item_results_source``.
         corrected_manually: True if a human ever overrode the
@@ -106,9 +106,8 @@ class ItemResult(Base, UUIDPrimaryKey, CreatedAtMixin):
         ForeignKey("scans.id", ondelete="SET NULL"),
         nullable=True,
     )
-    value_bool: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
-    value_text: Mapped[str | None] = mapped_column(String(2048), nullable=True)
-    value_number: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
+    # NOT NULL after migration 0006 — checkbox-only invariant.
+    value_bool: Mapped[bool] = mapped_column(Boolean, nullable=False)
     confidence: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
     source: Mapped[str] = mapped_column(String(16), nullable=False)
     corrected_manually: Mapped[bool] = mapped_column(

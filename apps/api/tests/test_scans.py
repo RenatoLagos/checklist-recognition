@@ -163,7 +163,7 @@ async def _create_template_item(
 ) -> dict[str, Any]:
     response = await client.post(
         f"/api/v1/templates/{template_id}/items",
-        json={"label": label, "type": "checkbox"},
+        json={"label": label},
     )
     assert response.status_code == 201, response.text
     return response.json()

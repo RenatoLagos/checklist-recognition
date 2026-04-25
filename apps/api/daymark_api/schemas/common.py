@@ -59,15 +59,6 @@ allowed, ``completed`` → ``active`` is not). Keeping the literal aligned
 with the DB CHECK means a drift between the two fails tests fast.
 """
 
-TemplateItemType = Literal["checkbox", "text", "number"]
-"""Renderer hint for how a template item is laid out on the page.
-
-Drives OCR behavior in M6+: ``checkbox`` triggers tick-box detection,
-``text`` routes to handwriting recognition, ``number`` clamps the
-OCR output to digits only. Adding a new type means the renderer and
-the OCR pipeline must both grow support before this literal does.
-"""
-
 ItemResultSource = Literal["cv", "ocr", "manual"]
 """Provenance of an item result (future M6+ use).
 
@@ -131,5 +122,4 @@ __all__ = [
     "PaperSize",
     "ReadModel",
     "StrictModel",
-    "TemplateItemType",
 ]

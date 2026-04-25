@@ -1,14 +1,19 @@
 """Pure-function tests for ``compute_roi_map`` (M7 / ADR-041).
 
+**Checkbox-only invariant (post-M7 polish, ADR-039 promoted):** every
+item is a checkbox; the type-filter contract from M7 is gone, so the
+function emits a bbox for every entry in the input list. Tests still
+check determinism and the layout-position contract (later rows sit
+further down the page).
+
 Locks two contracts:
 
 1. **Determinism**: same inputs produce byte-identical bboxes. The
    scan_engine relies on this when re-rendering after a template edit
    doesn't change item positions.
-2. **Boolean-only filter**: text and number items NEVER appear in the
-   output map (ADR-039). Their existence in the input list still
-   shifts the y-offset of later boolean rows because the printed
-   layout puts them in document order.
+2. **Position monotonicity**: later rows sit further down the page than
+   earlier ones — the rendered PDF and the bbox map agree on
+   geometry.
 
 Bbox values are not byte-pinned to a fixture file — the layout
 constants in ``roi.py`` are explicitly the source of truth, and a
@@ -26,23 +31,23 @@ import pytest
 from daymark_pdf_engine.roi import RoiInputItem, compute_roi_map
 
 
-def test_compute_roi_map_boolean_only() -> None:
-    """Only checkbox items appear in the output map (ADR-039)."""
+def test_compute_roi_map_emits_bbox_per_item() -> None:
+    """Every input item produces a checkbox bbox (post-M7 polish)."""
 
-    bool_id, text_id, num_id = uuid4(), uuid4(), uuid4()
+    a, b, c = uuid4(), uuid4(), uuid4()
     items = [
-        RoiInputItem(template_item_id=bool_id, type="checkbox", position_index=0),
-        RoiInputItem(template_item_id=text_id, type="text", position_index=1),
-        RoiInputItem(template_item_id=num_id, type="number", position_index=2),
+        RoiInputItem(template_item_id=a, position_index=0),
+        RoiInputItem(template_item_id=b, position_index=1),
+        RoiInputItem(template_item_id=c, position_index=2),
     ]
 
     out = compute_roi_map(items, paper_size="A4")
 
-    assert set(out.keys()) == {str(bool_id)}
-    bbox = out[str(bool_id)]
-    assert set(bbox.keys()) == {"x", "y", "w", "h"}
-    for v in bbox.values():
-        assert 0.0 < v < 1.0, f"bbox value {v!r} outside (0, 1)"
+    assert set(out.keys()) == {str(a), str(b), str(c)}
+    for bbox in out.values():
+        assert set(bbox.keys()) == {"x", "y", "w", "h"}
+        for v in bbox.values():
+            assert 0.0 < v < 1.0, f"bbox value {v!r} outside (0, 1)"
 
 
 def test_compute_roi_map_deterministic() -> None:
@@ -50,7 +55,7 @@ def test_compute_roi_map_deterministic() -> None:
 
     bid = uuid4()
     items = [
-        RoiInputItem(template_item_id=bid, type="checkbox", position_index=0),
+        RoiInputItem(template_item_id=bid, position_index=0),
     ]
     a = compute_roi_map(items, paper_size="A4")
     b = compute_roi_map(items, paper_size="A4")
@@ -67,7 +72,7 @@ def test_compute_roi_map_y_increases_per_row() -> None:
 
     ids = [uuid4() for _ in range(3)]
     items = [
-        RoiInputItem(template_item_id=ids[i], type="checkbox", position_index=i)
+        RoiInputItem(template_item_id=ids[i], position_index=i)
         for i in range(3)
     ]
 
@@ -75,32 +80,6 @@ def test_compute_roi_map_y_increases_per_row() -> None:
 
     y_values = [out[str(ids[i])]["y"] for i in range(3)]
     assert y_values[0] < y_values[1] < y_values[2]
-
-
-def test_compute_roi_map_text_items_shift_later_booleans() -> None:
-    """Non-boolean rows shift downstream boolean rows further down.
-
-    The renderer prints text/number rows in document order; their
-    space is real on the page, so a boolean below them MUST sit lower
-    on the y-axis than the same boolean would in a list without those
-    rows above it. Anything else means the bbox would land on the
-    wrong row at scan time.
-    """
-
-    bid = uuid4()
-    no_filler = compute_roi_map(
-        [RoiInputItem(template_item_id=bid, type="checkbox", position_index=0)],
-        paper_size="A4",
-    )
-    with_filler = compute_roi_map(
-        [
-            RoiInputItem(template_item_id=uuid4(), type="text", position_index=0),
-            RoiInputItem(template_item_id=uuid4(), type="number", position_index=1),
-            RoiInputItem(template_item_id=bid, type="checkbox", position_index=2),
-        ],
-        paper_size="A4",
-    )
-    assert with_filler[str(bid)]["y"] > no_filler[str(bid)]["y"]
 
 
 def test_compute_roi_map_paper_size_letter_changes_dimensions() -> None:
@@ -113,7 +92,7 @@ def test_compute_roi_map_paper_size_letter_changes_dimensions() -> None:
 
     bid = uuid4()
     items = [
-        RoiInputItem(template_item_id=bid, type="checkbox", position_index=0),
+        RoiInputItem(template_item_id=bid, position_index=0),
     ]
     a4 = compute_roi_map(items, paper_size="A4")
     letter = compute_roi_map(items, paper_size="Letter")
@@ -125,7 +104,7 @@ def test_compute_roi_map_unknown_paper_size_raises() -> None:
 
     bid = uuid4()
     items = [
-        RoiInputItem(template_item_id=bid, type="checkbox", position_index=0),
+        RoiInputItem(template_item_id=bid, position_index=0),
     ]
     with pytest.raises(ValueError):
         compute_roi_map(items, paper_size="Tabloid")
@@ -142,11 +121,11 @@ def test_compute_roi_map_accepts_str_or_uuid_id() -> None:
 
     uid = uuid4()
     out_uuid = compute_roi_map(
-        [RoiInputItem(template_item_id=uid, type="checkbox", position_index=0)],
+        [RoiInputItem(template_item_id=uid, position_index=0)],
         paper_size="A4",
     )
     out_str = compute_roi_map(
-        [RoiInputItem(template_item_id=str(uid), type="checkbox", position_index=0)],
+        [RoiInputItem(template_item_id=str(uid), position_index=0)],
         paper_size="A4",
     )
     assert out_uuid == out_str

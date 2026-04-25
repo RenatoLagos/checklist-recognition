@@ -54,7 +54,6 @@ async def _create_item(
         f"/api/v1/templates/{template_id}/items",
         json={
             "label": label,
-            "type": "checkbox",
             "position_index": position_index,
         },
     )

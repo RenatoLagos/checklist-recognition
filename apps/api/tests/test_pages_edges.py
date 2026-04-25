@@ -15,10 +15,9 @@ Covers:
   ``uq_page_instances_challenge_day`` UNIQUE catches a double-POST
   for the same day, router maps to 409.
 
-* **Validation errors** (spec R4 on api-page-instances / R3 on
-  api-item-results) — ``challenge_day > total_days`` → 422;
-  exactly-one-of violations on PUT → 422; type mismatch
-  (boolean item + text value) → 422.
+* **Validation errors** (spec R4 on api-page-instances) —
+  ``challenge_day > total_days`` → 422; missing ``value_bool`` on
+  the upsert → 422 (Pydantic standard "field required").
 
 * **404 on unknown page / template_item IDs** — random UUIDs that
   don't exist return 404 with the standard ``{"detail": "..."}``
@@ -26,6 +25,11 @@ Covers:
 
 * **OpenAPI smoke** — extends the existing smoke tests by asserting
   the page-domain schemas are registered in ``components.schemas``.
+
+**Checkbox-only invariant (post-M7 polish, ADR-039 promoted):** the
+type-mismatch + exactly-one-of edge cases that used to live here are
+gone — the wire shape carries a single ``value_bool`` field, so a
+mismatch can no longer occur.
 
 All tests run against the per-test savepoint-wrapped ``db_session``
 so cross-test state never bleeds.
@@ -58,12 +62,10 @@ async def _create_template(client: AsyncClient, name: str = "tpl") -> dict[str, 
 async def _create_template_item(
     client: AsyncClient,
     template_id: str,
-    *,
-    item_type: str = "checkbox",
 ) -> dict[str, Any]:
     response = await client.post(
         f"/api/v1/templates/{template_id}/items",
-        json={"label": "Item", "type": item_type},
+        json={"label": "Item"},
     )
     assert response.status_code == 201, response.text
     return response.json()
@@ -214,32 +216,18 @@ async def test_create_page_day_beyond_total_days_returns_422(
 
 
 @pytest.mark.asyncio
-async def test_upsert_item_result_wrong_value_column_returns_422(
+async def test_upsert_item_result_missing_value_bool_returns_422(
     client: AsyncClient,
 ) -> None:
-    """PUT value_text to a checkbox item → 422 (type mismatch)."""
+    """PUT with no ``value_bool`` field returns 422 (Pydantic 'field required').
+
+    Post-M7 polish: ``value_bool`` is required (non-null) on the wire,
+    matching the DB-level ``value_bool NOT NULL`` invariant. An empty
+    payload trips Pydantic's standard missing-field validator.
+    """
 
     tpl = await _create_template(client)
-    # item.type = "checkbox" — payload will send value_text.
-    item = await _create_template_item(client, tpl["id"], item_type="checkbox")
-    ch = await _create_challenge(client)
-    page = await _create_page(client, ch["id"], tpl["id"])
-
-    response = await client.put(
-        f"/api/v1/pages/{page['id']}/items/{item['id']}",
-        json={"value_text": "this is not a bool"},
-    )
-    assert response.status_code == 422, response.text
-
-
-@pytest.mark.asyncio
-async def test_upsert_item_result_zero_values_returns_422(
-    client: AsyncClient,
-) -> None:
-    """PUT with no value_* field returns 422 (exactly-one violation)."""
-
-    tpl = await _create_template(client)
-    item = await _create_template_item(client, tpl["id"], item_type="checkbox")
+    item = await _create_template_item(client, tpl["id"])
     ch = await _create_challenge(client)
     page = await _create_page(client, ch["id"], tpl["id"])
 
@@ -251,29 +239,11 @@ async def test_upsert_item_result_zero_values_returns_422(
 
 
 @pytest.mark.asyncio
-async def test_upsert_item_result_two_values_returns_422(
-    client: AsyncClient,
-) -> None:
-    """PUT with two value_* fields set → 422 (exactly-one violation)."""
-
-    tpl = await _create_template(client)
-    item = await _create_template_item(client, tpl["id"], item_type="checkbox")
-    ch = await _create_challenge(client)
-    page = await _create_page(client, ch["id"], tpl["id"])
-
-    response = await client.put(
-        f"/api/v1/pages/{page['id']}/items/{item['id']}",
-        json={"value_bool": True, "value_text": "extra"},
-    )
-    assert response.status_code == 422, response.text
-
-
-@pytest.mark.asyncio
 async def test_upsert_rejects_source_from_wire(client: AsyncClient) -> None:
     """PUT with ``source`` in the body → 422 (StrictModel.extra='forbid')."""
 
     tpl = await _create_template(client)
-    item = await _create_template_item(client, tpl["id"], item_type="checkbox")
+    item = await _create_template_item(client, tpl["id"])
     ch = await _create_challenge(client)
     page = await _create_page(client, ch["id"], tpl["id"])
 
@@ -388,7 +358,7 @@ async def test_cross_user_put_item_result_returns_404(
     """PUT to another user's (page, item) returns 404."""
 
     tpl = await make_template(other_user)
-    item = await make_template_item(tpl, type="checkbox")
+    item = await make_template_item(tpl)
     ch = await make_challenge(other_user)
     page = await make_page_instance(template=tpl, challenge=ch)
 
@@ -407,7 +377,7 @@ async def test_put_item_result_with_foreign_template_item_returns_404(
 
     tpl_a = await _create_template(client, name="a")
     tpl_b = await _create_template(client, name="b")
-    item_b = await _create_template_item(client, tpl_b["id"], item_type="checkbox")
+    item_b = await _create_template_item(client, tpl_b["id"])
     ch = await _create_challenge(client)
     page_a = await _create_page(client, ch["id"], tpl_a["id"])
 

@@ -20,9 +20,9 @@ def _minimal_kwargs(**overrides: object) -> dict[str, object]:
         "template_language": "es",
         "paper_size": "A4",
         "items": [
-            RenderItem(type="checkbox", label="Agua 2L", position_index=0),
-            RenderItem(type="text", label="Reflexión", position_index=1),
-            RenderItem(type="number", label="Pasos", position_index=2),
+            RenderItem(label="Agua 2L", position_index=0),
+            RenderItem(label="Reflexión", position_index=1),
+            RenderItem(label="Pasos", position_index=2),
         ],
         "challenge_day": 7,
         "challenge_total": 30,
@@ -99,8 +99,8 @@ def test_build_context_does_not_mutate_items() -> None:
     """Items list is forwarded by reference — no re-sort, no filter."""
 
     items = [
-        RenderItem(type="number", label="B", position_index=1),
-        RenderItem(type="checkbox", label="A", position_index=0),
+        RenderItem(label="B", position_index=1),
+        RenderItem(label="A", position_index=0),
     ]
     ctx = build_context(**_minimal_kwargs(items=items))  # type: ignore[arg-type]
     # Caller-ordered list is preserved verbatim (no re-sort here).

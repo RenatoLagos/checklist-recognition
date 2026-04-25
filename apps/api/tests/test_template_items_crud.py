@@ -56,12 +56,11 @@ async def _create_item(
     template_id: str,
     *,
     label: str = "cell",
-    type: str = "checkbox",
     **overrides: object,
 ) -> dict[str, Any]:
     """POST a template item and return the parsed JSON body."""
 
-    payload: dict[str, object] = {"label": label, "type": type, **overrides}
+    payload: dict[str, object] = {"label": label, **overrides}
     response = await client.post(
         f"/api/v1/templates/{template_id}/items",
         json=payload,
@@ -135,7 +134,6 @@ async def test_create_item_returns_201_and_bumps_template_version(
         json={
             "label": "Agua 2L",
             "description": "Botella grande",
-            "type": "checkbox",
             "roi_config": {"bbox": [0, 0, 10, 10]},
             "is_required": True,
         },
@@ -143,11 +141,12 @@ async def test_create_item_returns_201_and_bumps_template_version(
     assert response.status_code == 201, response.text
     body = response.json()
 
-    # Server-assigned / echoed fields.
+    # Server-assigned / echoed fields. Post-M7 polish: no ``type``
+    # field — every item is implicitly a checkbox.
     assert isinstance(body["id"], str) and len(body["id"]) == 36
     assert body["label"] == "Agua 2L"
     assert body["description"] == "Botella grande"
-    assert body["type"] == "checkbox"
+    assert "type" not in body
     assert body["position_index"] == 0
     assert body["roi_config"] == {"bbox": [0, 0, 10, 10]}
     assert body["is_required"] is True
@@ -200,7 +199,6 @@ async def test_patch_item_partial_leaves_untouched_fields(
     assert body["position_index"] == 3
     assert body["roi_config"] == {"bbox": [1, 2, 3, 4]}
     assert body["is_required"] is True
-    assert body["type"] == item["type"]
 
 
 @pytest.mark.asyncio
@@ -335,7 +333,6 @@ async def test_cross_user_template_items_returns_404(
     other_item = TemplateItem(
         template_id=other_template.id,
         label="invisible",
-        type="checkbox",
         position_index=0,
     )
     db_session.add(other_item)
@@ -344,7 +341,7 @@ async def test_cross_user_template_items_returns_404(
     # POST an item under the other user's template → 404 (parent scope fails).
     post_response = await client.post(
         f"/api/v1/templates/{other_template.id}/items",
-        json={"label": "sneaky", "type": "checkbox"},
+        json={"label": "sneaky"},
     )
     assert post_response.status_code == 404
     assert post_response.json() == {"detail": "Template not found"}
@@ -385,7 +382,6 @@ async def test_create_rejects_client_provided_template_id(
         f"/api/v1/templates/{template['id']}/items",
         json={
             "label": "forged",
-            "type": "checkbox",
             "template_id": str(_uuid.uuid4()),
         },
     )
@@ -407,7 +403,7 @@ async def test_user_id_never_in_item_response(client: AsyncClient) -> None:
 
     create_response = await client.post(
         f"/api/v1/templates/{template['id']}/items",
-        json={"label": "x", "type": "checkbox"},
+        json={"label": "x"},
     )
     assert create_response.status_code == 201
     created = create_response.json()

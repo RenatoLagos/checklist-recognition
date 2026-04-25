@@ -29,7 +29,6 @@ import os
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import date
-from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -506,7 +505,6 @@ async def make_template_item(
             some_template,
             label="custom",
             position_index=3,
-            type="text",
         )
 
     Unlike the template / challenge factories, this one takes a
@@ -520,6 +518,10 @@ async def make_template_item(
     override. Insertion goes through ``session.add + flush`` against the
     savepoint-scoped :func:`db_session`.
 
+    **Checkbox-only invariant (post-M7 polish):** the factory no
+    longer accepts a ``type`` kwarg — the column was dropped in
+    migration 0006. Every item is implicitly a checkbox.
+
     Factory signature::
 
         async def _make(template: Template, **overrides) -> TemplateItem: ...
@@ -527,14 +529,13 @@ async def make_template_item(
     Parameters:
         template: The :class:`Template` the item should belong to.
         **overrides: Any :class:`TemplateItem` column name
-            (``label``, ``type``, ``position_index``, ``roi_config``,
+            (``label``, ``position_index``, ``roi_config``,
             ``is_required``, ``is_active``) to override the default.
     """
 
     async def _make(template: Template, **overrides: object) -> TemplateItem:
         defaults: dict[str, object] = {
             "label": "Item",
-            "type": "checkbox",
             "position_index": 0,
             "roi_config": {},
             "is_required": False,
@@ -625,23 +626,22 @@ async def make_item_result(
     Usage::
 
         result = await make_item_result(page=page, item=checkbox_item, value=True)
-        result2 = await make_item_result(
+        result_with_source = await make_item_result(
             page=page,
-            item=text_item,
-            value="ok",
-            source="manual",
+            item=checkbox_item,
+            value=False,
+            source="cv",
         )
 
-    The factory routes ``value`` to the correct column
-    (``value_bool`` / ``value_text`` / ``value_number``) based on
-    ``item.type``. This mirrors the router's dispatch so tests can
-    seed item_results in the same shape the API would produce — a
-    second factory that exposes the raw columns would invite a
-    divergence where fixture data does not match wire-layer
-    behavior.
+    **Checkbox-only invariant (post-M7 polish):** the factory writes
+    ``value_bool`` directly — the polymorphic ``value_text`` /
+    ``value_number`` legs were removed in migration 0006. ``value`` is
+    coerced to ``bool`` so tests can pass truthy/falsy literals
+    without ceremony.
 
-    Defaults: ``source='manual'`` (M4's only supported source per
-    proposal NG3) and ``corrected_manually=False``.
+    Defaults: ``source='manual'`` (M4's only supported source on the
+    human upsert endpoint per proposal NG3) and
+    ``corrected_manually=False``.
     """
 
     async def _make(
@@ -650,22 +650,8 @@ async def make_item_result(
         value: object,
         **overrides: object,
     ) -> ItemResult:
-        value_bool: bool | None = None
-        value_text: str | None = None
-        value_number: Decimal | None = None
-        if item.type == "checkbox":
-            value_bool = bool(value)
-        elif item.type == "text":
-            value_text = value  # type: ignore[assignment]
-        elif item.type == "number":
-            value_number = Decimal(str(value))
-        else:  # pragma: no cover — item CHECK constraint prevents this
-            raise ValueError(f"Unsupported item.type={item.type!r} in fixture")
-
         defaults: dict[str, object | None] = {
-            "value_bool": value_bool,
-            "value_text": value_text,
-            "value_number": value_number,
+            "value_bool": bool(value),
             "source": "manual",
             "corrected_manually": False,
         }

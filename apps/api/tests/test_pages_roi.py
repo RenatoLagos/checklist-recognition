@@ -1,10 +1,15 @@
 """Integration tests for ROI emission on POST /pages/{id}/render (M7).
 
+**Checkbox-only invariant (post-M7 polish, ADR-039 promoted):** every
+template item is a checkbox, so ``compute_roi_map`` emits a bbox for
+every active item. The previous "boolean-only filter" assertions are
+gone with the type discriminator.
+
 Covers spec ``roi-emission-{a,b,c}``:
 
-* Spec roi-emission-a: ``compute_roi_map`` emits boolean-only bbox
-  entries (verified via the persisted ``template_items.roi_config``
-  JSONB after a successful render).
+* Spec roi-emission-a: every active item gets a bbox (verified via
+  the persisted ``template_items.roi_config`` JSONB after a
+  successful render).
 * Spec roi-emission-b: the API persists ROI in the SAME transaction
   as ``pdf_file_path`` / ``rendered_at`` / ``qr_payload``, and a
   re-render overwrites prior values.
@@ -53,11 +58,10 @@ async def _create_template_item(
     template_id: str,
     *,
     label: str = "Item",
-    item_type: str = "checkbox",
 ) -> dict[str, Any]:
     response = await client.post(
         f"/api/v1/templates/{template_id}/items",
-        json={"label": label, "type": item_type},
+        json={"label": label},
     )
     assert response.status_code == 201, response.text
     return response.json()
@@ -124,28 +128,21 @@ def mock_render(
 
 
 @pytest.mark.asyncio
-async def test_render_persists_roi_for_boolean_items_only(
+async def test_render_persists_roi_for_every_active_item(
     client: AsyncClient,
     db_session: AsyncSession,
     mock_render: dict[str, Any],
 ) -> None:
-    """Spec roi-emission-a + roi-emission-b: each boolean item gets a bbox.
+    """Spec roi-emission-a + roi-emission-b: every active item gets a bbox.
 
-    Mixed template (1 checkbox + 1 text + 1 number); only the checkbox
-    row's roi_config picks up ``{x, y, w, h}``. Text + number stay at
-    the default ``{}``.
+    Post-M7 polish (ADR-039 promoted): every item is a checkbox, so
+    every ``roi_config`` picks up ``{x, y, w, h}``. The previous
+    boolean-only filter is gone.
     """
 
     tpl = await _create_template(client)
-    box = await _create_template_item(
-        client, tpl["id"], label="Agua 2L", item_type="checkbox"
-    )
-    txt = await _create_template_item(
-        client, tpl["id"], label="Notas", item_type="text"
-    )
-    num = await _create_template_item(
-        client, tpl["id"], label="Pasos", item_type="number"
-    )
+    a = await _create_template_item(client, tpl["id"], label="Agua 2L")
+    b = await _create_template_item(client, tpl["id"], label="Pasos")
     ch = await _create_challenge(client)
     page = await _create_page(client, ch["id"], tpl["id"])
 
@@ -153,30 +150,24 @@ async def test_render_persists_roi_for_boolean_items_only(
     assert response.status_code == 200, response.text
 
     # Pull each TemplateItem fresh from the DB to inspect roi_config.
-    box_item = (
+    a_item = (
         await db_session.execute(
-            select(TemplateItem).where(TemplateItem.id == UUID(box["id"]))
+            select(TemplateItem).where(TemplateItem.id == UUID(a["id"]))
         )
     ).scalar_one()
-    txt_item = (
+    b_item = (
         await db_session.execute(
-            select(TemplateItem).where(TemplateItem.id == UUID(txt["id"]))
-        )
-    ).scalar_one()
-    num_item = (
-        await db_session.execute(
-            select(TemplateItem).where(TemplateItem.id == UUID(num["id"]))
+            select(TemplateItem).where(TemplateItem.id == UUID(b["id"]))
         )
     ).scalar_one()
 
-    # Boolean item: bbox keys present + values in (0, 1).
-    assert set(box_item.roi_config.keys()) == {"x", "y", "w", "h"}
-    for v in box_item.roi_config.values():
-        assert 0.0 < v < 1.0
+    for item in (a_item, b_item):
+        assert set(item.roi_config.keys()) == {"x", "y", "w", "h"}
+        for v in item.roi_config.values():
+            assert 0.0 < v < 1.0
 
-    # text + number: untouched (default {} from migration).
-    assert txt_item.roi_config == {}
-    assert num_item.roi_config == {}
+    # b sits below a, so its y-fraction is strictly larger.
+    assert b_item.roi_config["y"] > a_item.roi_config["y"]
 
 
 @pytest.mark.asyncio
@@ -194,7 +185,7 @@ async def test_re_render_overwrites_existing_roi(
     """
 
     tpl = await _create_template(client)
-    box = await _create_template_item(client, tpl["id"], item_type="checkbox")
+    box = await _create_template_item(client, tpl["id"])
     ch = await _create_challenge(client)
     page = await _create_page(client, ch["id"], tpl["id"])
 
@@ -244,7 +235,7 @@ async def test_render_failure_does_not_persist_roi(
     monkeypatch.setattr("daymark_api.routers.pages.render_page_to_path", _boom)
 
     tpl = await _create_template(client)
-    box = await _create_template_item(client, tpl["id"], item_type="checkbox")
+    box = await _create_template_item(client, tpl["id"])
     ch = await _create_challenge(client)
     page = await _create_page(client, ch["id"], tpl["id"])
 

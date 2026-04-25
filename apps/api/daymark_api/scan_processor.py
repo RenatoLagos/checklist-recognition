@@ -266,11 +266,12 @@ async def _run_pipeline(session: AsyncSession, scan_id: UUID) -> None:
     scan.page_instance_id = page.id
 
     # Step 10: build the roi_map from the page's template_items.
-    # Boolean items only per ADR-039.
+    # Post-M7 polish (ADR-039 promoted): every active item is a
+    # checkbox by definition, so the previous ``type == "checkbox"``
+    # filter is gone with the column.
     items_stmt = select(TemplateItem).where(
         TemplateItem.template_id == page.template_id,
         TemplateItem.is_active.is_(True),
-        TemplateItem.type == "checkbox",
     )
     items = (await session.execute(items_stmt)).scalars().all()
     roi_map: dict[str, dict[str, float]] = {}

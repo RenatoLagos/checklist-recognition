@@ -1,9 +1,17 @@
-"""Pydantic schemas for the ``api/pages`` domain (M4).
+"""Pydantic schemas for the ``api/pages`` domain (M4 + post-M7 polish).
 
 This module pins the wire shape of every request and response the
 ``/api/v1/challenges/{id}/pages`` and ``/api/v1/pages/{id}`` routers
 emit, plus the nested ``PUT /pages/{id}/items/{template_item_id}``
 item-result upsert endpoint.
+
+**Checkbox-only invariant (post-M7 polish, ADR-039 promoted):** the
+item-result wire shape carries a single ``value_bool`` field — the
+former ``value_text`` / ``value_number`` columns and the
+exactly-one-of validator have been dropped. Migration 0006 removed
+the underlying columns and the
+``ck_item_results_exactly_one_value`` CHECK. See
+``docs/DB_SCHEMA.md`` for the schema-level history.
 
 Four schemas live here:
 
@@ -22,15 +30,9 @@ Four schemas live here:
   so detail reads do not incur a second round-trip.
 
 * :class:`ItemResultUpsertRequest` — strict body for the PUT upsert
-  endpoint. Declares three optional value columns (``value_bool``,
-  ``value_text``, ``value_number``) and enforces the
-  **exactly-one-non-null** invariant at the wire boundary via
-  :func:`~pydantic.model_validator`. Mirrors the DB
-  ``ck_item_results_exactly_one_value`` CHECK per ADR-021 —
-  belt-and-suspenders: Pydantic catches bad input at 422, the DB CHECK
-  is a last-line bypass guard that would only ever fire if raw SQL
-  slipped around the API layer. ``source`` is NOT accepted from the
-  wire — the router hardcodes ``source='manual'`` because M4 has no
+  endpoint. Carries a single ``value_bool`` field per the
+  checkbox-only invariant. ``source`` is NOT accepted from the wire
+  — the router hardcodes ``source='manual'`` because M4 has no
   CV/OCR ingestion path yet (proposal NG3).
 
 * :class:`ItemResultRead` — permissive response body for any endpoint
@@ -61,20 +63,18 @@ Design notes
   page for rendering, matching the intent of the ``challenge_total``
   column.
 
-* **``pdf_file_path`` / ``qr_payload`` are always None on M4**
-  (proposal NG1 / NG2 — no PDF rendering, no QR encoding yet).
-  Declared nullable in :class:`PageInstanceRead` so future milestones
-  can populate them without a wire-shape change.
+* **``pdf_file_path`` / ``qr_payload`` are populated by render**
+  (M5 / M6). Declared nullable in :class:`PageInstanceRead` so a
+  never-rendered page still serializes cleanly.
 """
 
 from __future__ import annotations
 
 from datetime import date, datetime
-from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from daymark_api.schemas.common import (
     ItemResultSource,
@@ -126,38 +126,28 @@ class ItemResultRead(ReadModel):
     handler passes an ORM instance directly to
     ``ItemResultRead.model_validate(result)``.
 
-    Exactly one of ``value_bool`` / ``value_text`` / ``value_number``
-    is non-null per row (enforced at the DB by
-    ``ck_item_results_exactly_one_value`` and at the wire by
-    :class:`ItemResultUpsertRequest`). Clients that need type
-    dispatch can read ``template_item.type`` from the parent template
-    — this schema deliberately does NOT echo that field, because the
-    owning template_item carries it and denormalizing would invite
-    drift.
+    Carries a single checkbox value column (``value_bool``) per the
+    checkbox-only invariant — the polymorphic ``value_text`` /
+    ``value_number`` legs are gone (migration 0006 / ADR-039
+    promoted).
 
     Attributes:
         id: UUIDv7 primary key.
         template_item_id: FK to the :class:`TemplateItem` whose cell
-            this result fills. The result's type (bool/text/number) is
-            implied by the target item's declared ``type``.
+            this result fills.
         source: ``cv`` / ``ocr`` / ``manual``. Hardcoded to
-            ``'manual'`` on every M4 write (no CV/OCR path yet).
-        value_bool: Set when the target item's ``type`` is
-            ``'checkbox'``; null otherwise.
-        value_text: Set when the target item's ``type`` is ``'text'``;
-            null otherwise. Empty string inputs are normalized to NULL
-            by the router before the write lands.
-        value_number: Set when the target item's ``type`` is
-            ``'number'``; null otherwise.
+            ``'manual'`` on every M4+ wire write (no CV/OCR path
+            yet on the human-driven upsert endpoint; the M7 scan
+            pipeline writes ``'cv'`` directly).
+        value_bool: The checkbox value. Always non-null after the
+            checkbox-only polish.
         created_at: Timezone-aware creation timestamp.
     """
 
     id: UUID
     template_item_id: UUID
     source: ItemResultSource
-    value_bool: bool | None = None
-    value_text: str | None = None
-    value_number: Decimal | None = None
+    value_bool: bool
     created_at: datetime
 
 
@@ -188,8 +178,8 @@ class PageInstanceRead(ReadModel):
         display_date: Verbatim rendered date string.
         pdf_file_path: Path to the rendered PDF; null until the M5
             renderer populates it via ``POST /pages/{id}/render``.
-        qr_payload: JSONB blob encoded into the page's QR code; always
-            null on M4 (proposal NG2 — no QR encoder yet).
+        qr_payload: JSONB blob encoded into the page's QR code; null
+            until the M6 render endpoint populates it.
         rendered_at: Timestamp of the most recent successful render.
             Null on fresh rows (never rendered); bumped on every
             successful ``POST /pages/{id}/render`` call. See ADR-025
@@ -220,73 +210,25 @@ class PageInstanceRead(ReadModel):
 class ItemResultUpsertRequest(StrictModel):
     """Request body for ``PUT /api/v1/pages/{page_id}/items/{template_item_id}``.
 
-    Exactly one of the three ``value_*`` fields MUST be non-null — the
-    :func:`~pydantic.model_validator` below raises 422 otherwise.
+    Carries a single checkbox value (``value_bool``) per the
+    checkbox-only invariant. Earlier shapes had a polymorphic
+    ``(value_bool, value_text, value_number)`` triple plus an
+    ``exactly-one-of`` validator; both are gone after the post-M7
+    polish (migration 0006 / ADR-039 promoted).
+
     ``source`` is NOT on the wire: the router hardcodes
-    ``source='manual'`` because M4 has no automated ingestion path
-    (proposal NG3). A client attempting to pass ``source`` in the body
-    triggers 422 via ``StrictModel.extra='forbid'``.
-
-    The exactly-one-of invariant is also enforced at the DB layer via
-    ``ck_item_results_exactly_one_value`` (ADR-021) — belt-and-
-    suspenders. The wire validator is the user-facing contract; the DB
-    CHECK is a last-line bypass guard that should never fire from an
-    API-driven write. If the CHECK DOES fire, the resulting
-    :class:`~sqlalchemy.exc.IntegrityError` surfaces as a generic 409
-    via :func:`~daymark_api.core.errors.integrity_error_handler` — it
-    means something bypassed the validator (raw SQL, a bad migration,
-    etc.) and the operator should investigate.
-
-    The router is additionally responsible for:
-
-    * Verifying the **type match** between the payload's value column
-      and the target :class:`TemplateItem.type` (e.g. a checkbox item
-      can only accept ``value_bool``); mismatch returns 422.
-    * Normalizing ``value_text == ""`` to NULL before the DB write per
-      spec R3.
+    ``source='manual'`` because there is no automated ingestion path
+    on the human upsert endpoint (proposal NG3). A client attempting
+    to pass ``source`` in the body triggers 422 via
+    ``StrictModel.extra='forbid'``.
 
     Attributes:
-        value_bool: Set for checkbox items. Nullable.
-        value_text: Set for text items. Nullable. Empty string is
-            normalized to NULL at the router layer.
-        value_number: Set for number items. Nullable. Arbitrary-
-            precision :class:`~decimal.Decimal` to avoid float
-            surprises in future aggregations.
+        value_bool: The checkbox value to write. Required (non-null)
+            so the DB-level ``value_bool NOT NULL`` invariant cannot
+            be violated by an empty payload.
     """
 
-    value_bool: bool | None = None
-    value_text: str | None = None
-    value_number: Decimal | None = None
-
-    @model_validator(mode="after")
-    def _exactly_one_value(self) -> ItemResultUpsertRequest:
-        """Reject payloads with zero or two-or-more non-null value columns.
-
-        Implements ADR-021 at the wire boundary. Counts non-null
-        occurrences among the three ``value_*`` fields and raises a
-        :class:`ValueError` (translated by FastAPI into a 422) when
-        the count is anything other than 1.
-
-        Returns:
-            ``self`` on success so Pydantic chains the validator cleanly.
-
-        Raises:
-            ValueError: When zero, two, or all three value fields are
-                set. Message names the offense (count) so the frontend
-                can surface a clear inline error.
-        """
-
-        present = [
-            v is not None
-            for v in (self.value_bool, self.value_text, self.value_number)
-        ]
-        count = sum(present)
-        if count != 1:
-            raise ValueError(
-                "Exactly one of value_bool, value_text, or value_number "
-                f"must be provided (got {count}).",
-            )
-        return self
+    value_bool: bool
 
 
 __all__ = [

@@ -70,13 +70,12 @@ async def _create_template_item(
     template_id: str,
     *,
     label: str = "Item",
-    item_type: str = "checkbox",
 ) -> dict[str, Any]:
     """POST a template_item nested under ``template_id``."""
 
     response = await client.post(
         f"/api/v1/templates/{template_id}/items",
-        json={"label": label, "type": item_type},
+        json={"label": label},
     )
     assert response.status_code == 201, response.text
     return response.json()
@@ -192,7 +191,7 @@ async def test_render_fresh_page_sets_pdf_file_path_and_rendered_at(
     """A never-rendered page returns 200 with both columns populated + file on disk."""
 
     tpl = await _create_template(client)
-    await _create_template_item(client, tpl["id"], item_type="checkbox")
+    await _create_template_item(client, tpl["id"])
     ch = await _create_challenge(client)
     page = await _create_page(client, ch["id"], tpl["id"])
 
@@ -259,7 +258,7 @@ async def test_render_response_preserves_item_results_and_schema(
     """The render response body matches :class:`PageInstanceRead`."""
 
     tpl = await _create_template(client)
-    item = await _create_template_item(client, tpl["id"], item_type="checkbox")
+    item = await _create_template_item(client, tpl["id"])
     ch = await _create_challenge(client)
     page = await _create_page(client, ch["id"], tpl["id"])
 
@@ -757,7 +756,7 @@ async def test_smoke_render_produces_real_pdf_bytes(
     """End-to-end: real WeasyPrint renders a valid PDF starting with ``%PDF-``."""
 
     tpl = await _create_template(client)
-    await _create_template_item(client, tpl["id"], item_type="checkbox")
+    await _create_template_item(client, tpl["id"])
     ch = await _create_challenge(client)
     page = await _create_page(client, ch["id"], tpl["id"])
 

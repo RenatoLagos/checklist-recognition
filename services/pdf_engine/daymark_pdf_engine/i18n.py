@@ -34,8 +34,6 @@ STRINGS: Final[Mapping[str, Mapping[str, str]]] = {
         "qr_alt": "Código QR de la página",
         "footer_brand": "Daymark",
         "checkbox_hint": "Marcá",
-        "text_hint": "Escribí",
-        "number_hint": "Anotá un número",
         "generated_label": "Generado",
     },
     "en": {
@@ -47,8 +45,6 @@ STRINGS: Final[Mapping[str, Mapping[str, str]]] = {
         "qr_alt": "Page QR code",
         "footer_brand": "Daymark",
         "checkbox_hint": "Check",
-        "text_hint": "Write",
-        "number_hint": "Enter a number",
         "generated_label": "Generated",
     },
 }

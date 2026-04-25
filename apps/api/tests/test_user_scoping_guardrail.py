@@ -154,7 +154,7 @@ async def _create_seeded_challenge(
         pytest.param(
             "POST",
             "/api/v1/templates/{template_id}/items",
-            {"label": "hack", "type": "checkbox"},
+            {"label": "hack"},
             False,
             id="POST /templates/{id}/items",
         ),
@@ -389,11 +389,11 @@ async def test_shape_get_template_with_nested_items(client: AsyncClient) -> None
     # the recursive walker has something to descend into.
     await client.post(
         f"/api/v1/templates/{template['id']}/items",
-        json={"label": "alpha", "type": "checkbox"},
+        json={"label": "alpha"},
     )
     await client.post(
         f"/api/v1/templates/{template['id']}/items",
-        json={"label": "beta", "type": "text"},
+        json={"label": "beta"},
     )
 
     response = await client.get(f"/api/v1/templates/{template['id']}")
@@ -423,7 +423,7 @@ async def test_shape_post_template_item(client: AsyncClient) -> None:
     template = await _create_seeded_template(client)
     response = await client.post(
         f"/api/v1/templates/{template['id']}/items",
-        json={"label": "x", "type": "checkbox"},
+        json={"label": "x"},
     )
     assert response.status_code == 201
     _assert_no_user_id(response.json())
@@ -436,7 +436,7 @@ async def test_shape_patch_template_item(client: AsyncClient) -> None:
     template = await _create_seeded_template(client)
     create_resp = await client.post(
         f"/api/v1/templates/{template['id']}/items",
-        json={"label": "orig", "type": "checkbox"},
+        json={"label": "orig"},
     )
     assert create_resp.status_code == 201
     item = create_resp.json()
@@ -457,13 +457,13 @@ async def test_shape_reorder_template_items(client: AsyncClient) -> None:
     a = (
         await client.post(
             f"/api/v1/templates/{template['id']}/items",
-            json={"label": "a", "type": "checkbox"},
+            json={"label": "a"},
         )
     ).json()
     b = (
         await client.post(
             f"/api/v1/templates/{template['id']}/items",
-            json={"label": "b", "type": "checkbox"},
+            json={"label": "b"},
         )
     ).json()
 

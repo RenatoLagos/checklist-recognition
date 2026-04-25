@@ -7,24 +7,23 @@ this step pure means HTML unit tests can exercise it without the
 database, the FastAPI layer, or WeasyPrint.
 
 The ``RenderItem`` DTO is deliberately NOT the ORM ``TemplateItem`` —
-rendering only needs a label, a type discriminator, and a sort index.
-The router converts ORM rows into frozen ``RenderItem`` instances (per
-M5 design `render-api-b`).
+rendering only needs a label and a sort index. The router converts ORM
+rows into frozen ``RenderItem`` instances (per M5 design
+`render-api-b`).
+
+**Checkbox-only invariant (post-M7 polish, ADR-039 promoted):** every
+rendered item is a checkbox. The previous polymorphic ``ItemType``
+literal alias and the per-row ``type`` discriminator are gone — the
+template renders the same checkbox cell for every item.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from typing import Any, Literal
+from typing import Any
 
 from .i18n import DEFAULT_LANG, STRINGS, get_strings
-
-# Discriminator values mirror the ``ck_template_items_type`` CHECK in
-# ``apps/api/daymark_api/models/template_item.py``. Keeping the literal
-# in lockstep with the DB constraint means a typo here is a type error
-# at the router boundary, not a silent mis-render at runtime.
-ItemType = Literal["checkbox", "text", "number"]
 
 
 @dataclass(frozen=True)
@@ -32,16 +31,12 @@ class RenderItem:
     """One row in the items block of the printable page.
 
     Attributes:
-        type: The item kind — drives which blank placeholder the template
-            renders (checkbox square, underline, number box). Must be one
-            of the three values defined by ``ItemType``.
-        label: The text printed next to the placeholder. Untrusted —
+        label: The text printed next to the checkbox. Untrusted —
             autoescaped by Jinja at render time.
         position_index: Stable sort key. The renderer does NOT re-sort;
             callers pass an already-ordered list.
     """
 
-    type: ItemType
     label: str
     position_index: int
 
@@ -132,4 +127,4 @@ def build_context(
     }
 
 
-__all__ = ["ItemType", "RenderItem", "build_context"]
+__all__ = ["RenderItem", "build_context"]

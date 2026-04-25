@@ -44,12 +44,15 @@ async def _create_template_item(
     template_id: str,
     *,
     label: str = "Item",
-    item_type: str = "checkbox",
     position_index: int | None = None,
 ) -> dict[str, Any]:
-    """POST a template_item nested under ``template_id``."""
+    """POST a template_item nested under ``template_id``.
 
-    payload: dict[str, object] = {"label": label, "type": item_type}
+    Post-M7 polish (ADR-039 promoted): every item is implicitly a
+    checkbox — no ``type`` field on the wire.
+    """
+
+    payload: dict[str, object] = {"label": label}
     if position_index is not None:
         payload["position_index"] = position_index
     response = await client.post(
@@ -187,7 +190,7 @@ async def test_get_page_detail_includes_item_results(client: AsyncClient) -> Non
     """GET /pages/{id} returns the page + nested ``item_results``."""
 
     tpl = await _create_template(client)
-    item = await _create_template_item(client, tpl["id"], item_type="checkbox")
+    item = await _create_template_item(client, tpl["id"])
     ch = await _create_challenge(client)
     page = await _create_page(client, ch["id"], tpl["id"])
 
@@ -215,7 +218,7 @@ async def test_delete_page_cascades_item_results(client: AsyncClient) -> None:
     """DELETE /pages/{id} returns 204 and CASCADE-wipes nested ``item_results``."""
 
     tpl = await _create_template(client)
-    item = await _create_template_item(client, tpl["id"], item_type="checkbox")
+    item = await _create_template_item(client, tpl["id"])
     ch = await _create_challenge(client)
     page = await _create_page(client, ch["id"], tpl["id"])
 
@@ -240,10 +243,15 @@ async def test_delete_page_cascades_item_results(client: AsyncClient) -> None:
 
 @pytest.mark.asyncio
 async def test_upsert_item_result_checkbox_happy_path(client: AsyncClient) -> None:
-    """PUT /pages/{id}/items/{item} creates then updates on repeat call."""
+    """PUT /pages/{id}/items/{item} creates then updates on repeat call.
+
+    Post-M7 polish (ADR-039 promoted): the wire response carries a
+    single ``value_bool`` — the polymorphic ``value_text`` /
+    ``value_number`` keys are gone with the schema simplification.
+    """
 
     tpl = await _create_template(client)
-    item = await _create_template_item(client, tpl["id"], item_type="checkbox")
+    item = await _create_template_item(client, tpl["id"])
     ch = await _create_challenge(client)
     page = await _create_page(client, ch["id"], tpl["id"])
 
@@ -255,8 +263,8 @@ async def test_upsert_item_result_checkbox_happy_path(client: AsyncClient) -> No
     assert r1.status_code == 200, r1.text
     body1 = r1.json()
     assert body1["value_bool"] is True
-    assert body1["value_text"] is None
-    assert body1["value_number"] is None
+    assert "value_text" not in body1
+    assert "value_number" not in body1
     assert body1["source"] == "manual"
     assert body1["template_item_id"] == item["id"]
     first_id = body1["id"]
@@ -270,44 +278,3 @@ async def test_upsert_item_result_checkbox_happy_path(client: AsyncClient) -> No
     body2 = r2.json()
     assert body2["id"] == first_id  # idempotent — same row
     assert body2["value_bool"] is False
-
-
-@pytest.mark.asyncio
-async def test_upsert_item_result_text_happy_path(client: AsyncClient) -> None:
-    """PUT with value_text lands on a text-type template item."""
-
-    tpl = await _create_template(client)
-    item = await _create_template_item(client, tpl["id"], item_type="text")
-    ch = await _create_challenge(client)
-    page = await _create_page(client, ch["id"], tpl["id"])
-
-    response = await client.put(
-        f"/api/v1/pages/{page['id']}/items/{item['id']}",
-        json={"value_text": "hello world"},
-    )
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["value_text"] == "hello world"
-    assert body["value_bool"] is None
-    assert body["value_number"] is None
-
-
-@pytest.mark.asyncio
-async def test_upsert_item_result_number_happy_path(client: AsyncClient) -> None:
-    """PUT with value_number lands on a number-type template item."""
-
-    tpl = await _create_template(client)
-    item = await _create_template_item(client, tpl["id"], item_type="number")
-    ch = await _create_challenge(client)
-    page = await _create_page(client, ch["id"], tpl["id"])
-
-    response = await client.put(
-        f"/api/v1/pages/{page['id']}/items/{item['id']}",
-        json={"value_number": "42.5"},
-    )
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["value_bool"] is None
-    assert body["value_text"] is None
-    # Decimal round-trip: API emits canonical string for Numeric columns.
-    assert body["value_number"] in {"42.5", "42.50"}

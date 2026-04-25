@@ -4,6 +4,10 @@ These tests assert on the rendered HTML (substring checks) rather than
 the eventual PDF bytes so they stay fast and deterministic. Covers spec
 `pdf-content-a` (required regions) and `pdf-content-b` (blank
 placeholders) at the template level.
+
+**Checkbox-only invariant (post-M7 polish, ADR-039 promoted):** every
+item renders as a checkbox. The previous mixed-type fixture and the
+per-type placeholder assertions are gone with the type discriminator.
 """
 
 from __future__ import annotations
@@ -21,9 +25,9 @@ def _ctx(**overrides: object) -> dict[str, object]:
         "template_language": "es",
         "paper_size": "A4",
         "items": [
-            RenderItem(type="checkbox", label="Agua 2L", position_index=0),
-            RenderItem(type="text", label="Reflexión", position_index=1),
-            RenderItem(type="number", label="Pasos", position_index=2),
+            RenderItem(label="Agua 2L", position_index=0),
+            RenderItem(label="Reflexión", position_index=1),
+            RenderItem(label="Pasos", position_index=2),
         ],
         "challenge_day": 7,
         "challenge_total": 30,
@@ -64,18 +68,20 @@ def test_render_html_contains_iso_and_display_date() -> None:
     assert "23 de abril de 2026" in html
 
 
-def test_render_html_has_per_type_placeholders() -> None:
-    """Spec pdf-content-a requirement 5 + pdf-content-b type placeholders."""
+def test_render_html_has_checkbox_placeholders() -> None:
+    """Every item row renders as a checkbox (post-M7 checkbox-only polish)."""
 
     html = render_html(_ctx())
-    # Each item row carries its type class — drives the CSS placeholder.
-    assert 'class="item item--checkbox"' in html
-    assert 'class="item item--text"' in html
-    assert 'class="item item--number"' in html
-    # And the placeholder ``<span>`` itself is type-tagged.
+    # Every item carries the checkbox class — drives the CSS placeholder.
+    # Three items in the fixture, three matches expected.
+    assert html.count('class="item item--checkbox"') == 3
+    # And the placeholder ``<span>`` itself is checkbox-tagged.
     assert "placeholder checkbox" in html
-    assert "placeholder underline" in html
-    assert "placeholder number-box" in html
+    # Removed types must not appear.
+    assert "item--text" not in html
+    assert "item--number" not in html
+    assert "placeholder underline" not in html
+    assert "placeholder number-box" not in html
 
 
 def test_render_html_contains_qr_placeholder() -> None:
@@ -137,8 +143,8 @@ def test_render_html_preserves_item_order() -> None:
     """Renderer iterates ``items`` in caller order — no re-sorting."""
 
     items = [
-        RenderItem(type="number", label="BBBB", position_index=1),
-        RenderItem(type="checkbox", label="AAAA", position_index=0),
+        RenderItem(label="BBBB", position_index=1),
+        RenderItem(label="AAAA", position_index=0),
     ]
     html = render_html(_ctx(items=items))
     # Find positions of the labels in the HTML — ``BBBB`` should appear

@@ -1,5 +1,12 @@
 """Pydantic schemas for the ``api/templates`` domain.
 
+**Checkbox-only invariant (post-M7 polish, ADR-039 promoted):** these
+schemas no longer carry a ``type`` discriminator on items. Every
+template item is implicitly a checkbox; the field has been removed
+from the request bodies and the read model. Migration 0006 dropped
+the underlying ``template_items.type`` column. See
+``docs/DB_SCHEMA.md`` for the schema-level history.
+
 This module pins the wire shape of every request and response the
 ``/api/v1/templates`` router (plus the nested
 ``/api/v1/templates/{id}/items`` subroutes) emits. Seven classes live here:
@@ -74,7 +81,6 @@ from daymark_api.schemas.common import (
     PaperSize,
     ReadModel,
     StrictModel,
-    TemplateItemType,
 )
 
 
@@ -91,8 +97,6 @@ class TemplateItemRead(ReadModel):
         id: Primary key (UUIDv7) of the :class:`~daymark_api.models.template_item.TemplateItem` row.
         label: Short printed text beside the cell (e.g. "Agua 2L").
         description: Optional longer explanation — not always rendered.
-        type: One of ``checkbox`` / ``text`` / ``number``. Matches the
-            ``ck_template_items_type`` CHECK constraint at the DB level.
         position_index: Rendering order within the parent template;
             non-unique across templates (two templates can each have
             position 0).
@@ -106,7 +110,6 @@ class TemplateItemRead(ReadModel):
     id: UUID
     label: str
     description: str | None = None
-    type: TemplateItemType
     position_index: int
     roi_config: dict[str, Any]
     is_required: bool
@@ -278,8 +281,6 @@ class TemplateItemCreate(StrictModel):
             empty strings from reaching the INSERT.
         description: Optional longer explanation. Capped at 1024 chars to
             match the DB column.
-        type: One of ``checkbox`` / ``text`` / ``number`` — closed literal
-            :class:`TemplateItemType`. Invalid values produce 422.
         position_index: Rendering order. **Optional**: ``None`` means
             "append to the end" — the handler computes the next ``max + 1``
             (or ``0`` when the template has no items yet). An explicit
@@ -295,7 +296,6 @@ class TemplateItemCreate(StrictModel):
 
     label: str = Field(..., min_length=1, max_length=255)
     description: str | None = Field(None, max_length=1024)
-    type: TemplateItemType
     position_index: int | None = Field(None, ge=0)
     roi_config: dict[str, Any] = Field(default_factory=dict)
     is_required: bool = False
@@ -327,7 +327,7 @@ class TemplateItemUpdate(StrictModel):
     frontend does that by DELETE-ing and re-POSTing.
 
     Attributes:
-        label / description / type / position_index / roi_config /
+        label / description / position_index / roi_config /
         is_required / is_active: Same shapes as
         :class:`TemplateItemCreate`, but every field is optional so
         ``PATCH`` can update a single column without restating the whole
@@ -339,7 +339,6 @@ class TemplateItemUpdate(StrictModel):
 
     label: str | None = Field(None, min_length=1, max_length=255)
     description: str | None = Field(None, max_length=1024)
-    type: TemplateItemType | None = None
     position_index: int | None = Field(None, ge=0)
     roi_config: dict[str, Any] | None = None
     is_required: bool | None = None

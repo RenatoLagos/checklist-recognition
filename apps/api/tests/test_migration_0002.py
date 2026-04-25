@@ -128,13 +128,30 @@ async def test_item_results_page_instance_fk_is_cascade(
 
 
 @pytest.mark.asyncio
-async def test_item_results_exactly_one_value_check_present(
+async def test_item_results_exactly_one_value_check_state(
     async_engine: AsyncEngine,
 ) -> None:
-    """``ck_item_results_exactly_one_value`` CHECK must exist on item_results."""
+    """The exactly-one-value CHECK state matches the migration head.
+
+    M4 (0002) created ``ck_item_results_exactly_one_value`` to enforce
+    the polymorphic exactly-one-of contract on
+    ``(value_bool, value_text, value_number)``. The post-M7 polish
+    (migration 0006, ADR-039 promoted) drops it because the table no
+    longer has the polymorphic columns to constrain.
+
+    The assertion therefore depends on the alembic head:
+
+    * ``< 0006_drop_text_number`` — CHECK MUST exist.
+    * ``>= 0006_drop_text_number`` — CHECK MUST be gone.
+    """
 
     async with async_engine.connect() as conn:
-        result = await conn.execute(
+        head_result = await conn.execute(
+            text("SELECT version_num FROM alembic_version"),
+        )
+        head = head_result.scalar_one_or_none()
+
+        ck_result = await conn.execute(
             text(
                 "SELECT conname FROM pg_catalog.pg_constraint "
                 "WHERE conrelid = 'public.item_results'::regclass "
@@ -142,11 +159,21 @@ async def test_item_results_exactly_one_value_check_present(
                 "  AND conname = 'ck_item_results_exactly_one_value'"
             ),
         )
-        name = result.scalar_one_or_none()
+        present = ck_result.scalar_one_or_none() is not None
 
-    assert name == "ck_item_results_exactly_one_value", (
-        "CHECK ck_item_results_exactly_one_value missing on item_results"
-    )
+    # Sort comparison via the leading numeric prefix is robust enough
+    # for the linear migration chain; revisions are zero-padded so
+    # string ordering matches numeric ordering.
+    if head is not None and head >= "0006":
+        assert not present, (
+            "ck_item_results_exactly_one_value should be GONE post-0006 "
+            "(migration 0006 dropped it for the checkbox-only invariant)"
+        )
+    else:
+        assert present, (
+            "ck_item_results_exactly_one_value missing on item_results "
+            f"(head={head!r}; expected the CHECK pre-0006)"
+        )
 
 
 @pytest.mark.asyncio
@@ -174,6 +201,7 @@ async def test_alembic_head_is_at_or_above_0002(async_engine: AsyncEngine) -> No
         "0003_page_instance_rendered_at",
         "0004_scans_uploaded_by_user_id",
         "0005_scans_page_inst_nullable",
+        "0006_drop_text_number",
     }
     assert version in valid_heads_at_or_above_0002, (
         f"Alembic head is {version!r}; expected one of "

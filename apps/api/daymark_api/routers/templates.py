@@ -511,7 +511,6 @@ async def create_template_item(
         template_id=template.id,
         label=payload.label,
         description=payload.description,
-        type=payload.type,
         position_index=position_index,
         roi_config=payload.roi_config,
         is_required=payload.is_required,

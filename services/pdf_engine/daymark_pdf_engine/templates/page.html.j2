@@ -1,5 +1,5 @@
 {#-
-Daymark printable page template (M5).
+Daymark printable page template (M5 + post-M7 polish).
 
 Autoescape is enabled by ``render.py`` — title/subtitle/item labels are
 user-supplied strings, so DO NOT pipe them through ``|safe``. The CSS
@@ -9,6 +9,11 @@ block IS trusted (ships with the package) and is interpolated via the
 Paper size lives entirely in CSS ``@page`` rules so WeasyPrint observes
 them. We emit a Letter-specific override when the template calls for it;
 the default A4 page rule ships in ``page.css``.
+
+**Checkbox-only invariant (post-M7 polish, ADR-039 promoted):** every
+item row renders a single checkbox cell. The previous per-type
+conditional (checkbox / text / number) is gone — there is no other
+type left.
 -#}
 <!DOCTYPE html>
 <html lang="{{ lang }}">
@@ -56,15 +61,9 @@ the default A4 page rule ships in ``page.css``.
     <h2>{{ t.items_heading }}</h2>
     <ul>
       {%- for item in items %}
-      <li class="item item--{{ item.type }}">
+      <li class="item item--checkbox">
         <span class="item-label">{{ item.label }}</span>
-        {%- if item.type == 'checkbox' %}
         <span class="placeholder checkbox" aria-label="{{ t.checkbox_hint }}"></span>
-        {%- elif item.type == 'text' %}
-        <span class="placeholder underline" aria-label="{{ t.text_hint }}"></span>
-        {%- elif item.type == 'number' %}
-        <span class="placeholder number-box" aria-label="{{ t.number_hint }}"></span>
-        {%- endif %}
       </li>
       {%- endfor %}
     </ul>

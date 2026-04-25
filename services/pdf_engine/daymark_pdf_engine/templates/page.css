@@ -117,28 +117,15 @@ body {
   flex: 1;
 }
 
-/* Type-specific blank placeholders. Each ``placeholder`` span sits to
- * the right of the label in the item row. */
+/* Checkbox placeholder — sits to the right of the label in the item row.
+ * Post-M7 polish (ADR-039 promoted): checkbox is the only item type, so
+ * the previous ``.placeholder.underline`` / ``.placeholder.number-box``
+ * blocks are gone. */
 .placeholder.checkbox {
   display: inline-block;
   width: 4.5mm;
   height: 4.5mm;
   border: 1px solid #111;
-  box-sizing: border-box;
-}
-
-.placeholder.underline {
-  display: inline-block;
-  width: 60mm;
-  height: 1em;
-  border-bottom: 0.5pt solid #333;
-}
-
-.placeholder.number-box {
-  display: inline-block;
-  width: 18mm;
-  height: 6mm;
-  border: 0.6pt solid #333;
   box-sizing: border-box;
 }
 

@@ -27,7 +27,7 @@ def _kwargs() -> dict[str, Any]:
         "template_language": "es",
         "paper_size": "A4",
         "items": [
-            RenderItem(type="checkbox", label="Agua", position_index=0),
+            RenderItem(label="Agua", position_index=0),
         ],
         "challenge_day": 1,
         "challenge_total": 30,

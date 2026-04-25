@@ -1,4 +1,13 @@
-"""HTTP handlers for the ``api/pages`` domain (M4).
+"""HTTP handlers for the ``api/pages`` domain (M4 + post-M7 polish).
+
+**Checkbox-only invariant (post-M7 polish, ADR-039 promoted):** the
+upsert endpoint, the renderer plumbing, and the ROI emission step all
+treat every template item as a checkbox. The previous ``type``-based
+dispatch on the upsert (``checkbox`` / ``text`` / ``number``) is gone;
+the renderer plumbing dropped its ``type`` discriminator field; the
+ROI emission no longer filters by type because the input list is
+already 100% checkboxes. See ``docs/DB_SCHEMA.md`` and the
+``polish-checkbox-only`` archive for the rationale.
 
 Exposes the full CRUD surface for
 :class:`~daymark_api.models.page_instance.PageInstance` plus the nested
@@ -39,35 +48,29 @@ Invariants every handler enforces:
    exists, ``template_version`` is pinned regardless of later template
    edits, preserving reproducibility per ADR-010.
 
-4. **Exactly-one-of item_result value.** The Pydantic
+4. **Checkbox-only item_result value (post-M7 polish).** The Pydantic
    :class:`~daymark_api.schemas.pages.ItemResultUpsertRequest`
-   validator catches payloads with zero or multiple ``value_*`` fields
-   at the wire (422). The DB CHECK
-   (``ck_item_results_exactly_one_value``) is a last-line bypass guard
-   that only fires for raw-SQL writes. In the router we additionally
-   verify the **type match** between the payload and the target
-   :class:`TemplateItem.type` (e.g. a checkbox item only accepts
-   ``value_bool``) — mismatch returns 422.
+   declares a single required ``value_bool`` field — Pydantic's
+   standard "field required" validator catches missing payloads at
+   the wire (422). Migration 0006 dropped the polymorphic
+   ``value_text`` / ``value_number`` legs and the
+   ``ck_item_results_exactly_one_value`` CHECK that enforced the
+   former exactly-one-of contract. There is no longer a type-mismatch
+   surface.
 
-5. **Empty-string normalization.** For text items, an incoming
-   ``value_text=""`` is normalized to ``NULL`` before the UPSERT lands
-   (spec R3). The frontend's "clear this field" affordance can then
-   send the empty string and expect the stored value to disappear,
-   mirroring how a cleared-out RHF input behaves.
-
-6. **``source='manual'`` hardcoded.** M4 has no CV/OCR ingestion path
+5. **``source='manual'`` hardcoded.** M4 has no CV/OCR ingestion path
    (proposal NG3). The router pins ``source='manual'`` on every
    INSERT / UPDATE and the wire schema rejects any attempt to set it
    from the body.
 
-7. **CASCADE on page delete.** Migration 0002 flipped the
+6. **CASCADE on page delete.** Migration 0002 flipped the
    ``item_results.page_instance_id`` FK from ``RESTRICT`` to
    ``CASCADE``, so a ``DELETE /pages/{id}`` transparently cleans up
    every child result in the same round-trip. The ORM relationship
    carries ``cascade="all, delete-orphan"`` + ``passive_deletes=True``
    so in-memory sessions stay consistent with the DB behavior.
 
-8. **UNIQUE (challenge_id, challenge_day).** Migration 0002 adds
+7. **UNIQUE (challenge_id, challenge_day).** Migration 0002 adds
    ``uq_page_instances_challenge_day``; concurrent POSTs for the same
    day surface as :class:`~sqlalchemy.exc.IntegrityError`, which the
    router catches and maps to 409 with a specific, actionable
@@ -81,7 +84,6 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime, timezone
-from decimal import Decimal
 from pathlib import Path
 from uuid import UUID
 
@@ -501,7 +503,6 @@ async def render_page(
 
     render_items = [
         RenderItem(
-            type=item.type,  # type: ignore[arg-type]
             label=item.label,
             position_index=item.position_index,
         )
@@ -565,10 +566,9 @@ async def render_page(
     # constants themselves are wrong — surface as RenderError(500)
     # and unlink the file.
     #
-    # We pass the FULL active item list (including non-boolean rows) so
-    # ``compute_roi_map`` can compute correct vertical offsets for
-    # boolean items that sit below text/number rows; the function
-    # filters internally and only writes bboxes for checkbox items.
+    # **Checkbox-only invariant (post-M7 polish):** every active item
+    # is a checkbox, so we no longer pass a ``type`` field to
+    # ``compute_roi_map`` and the function does not filter by type.
     # SQLAlchemy needs the assignment shape to be a fresh dict (not an
     # in-place mutation) for the JSONB column to flush — see ADR-041
     # "merge into existing dict" debate; we picked replacement for
@@ -577,7 +577,6 @@ async def render_page(
         roi_inputs = [
             RoiInputItem(
                 template_item_id=item.id,
-                type=item.type,
                 position_index=item.position_index,
             )
             for item in template.items
@@ -720,7 +719,7 @@ async def download_page_pdf(
 @pages_router.put(
     "/{page_id}/items/{template_item_id}",
     response_model=ItemResultRead,
-    summary="Upsert an item_result on a page (exactly-one-of value type)",
+    summary="Upsert a checkbox item_result on a page",
 )
 async def upsert_item_result(
     page_id: UUID,
@@ -750,23 +749,16 @@ async def upsert_item_result(
        returns 404. Additionally the item's parent template MUST match
        the page's ``template_id`` (otherwise the caller is mixing
        templates across a page boundary) — mismatch returns 404.
-    3. **Exactly-one-of** is enforced by the schema's
-       :func:`~pydantic.model_validator` (spec R4). Zero-or-multiple
-       value fields → 422.
-    4. **Type match** — the payload's non-null value column MUST match
-       the target :class:`TemplateItem.type` (checkbox → value_bool,
-       text → value_text, number → value_number). Mismatch returns
-       422 with a descriptive detail per spec R3.
-    5. **Empty-string normalization** — for text items, an incoming
-       ``value_text == ""`` is normalized to NULL before the write.
-       This mirrors the "clear field" affordance the M3 editor uses.
+
+    The polymorphic value validation (zero-or-multiple value fields,
+    type-vs-payload mismatch, empty-string normalization) is gone after
+    the post-M7 polish — there is only one value column, ``value_bool``,
+    and the schema mandates it as required, so a missing payload trips
+    Pydantic's standard 422 validator.
 
     ``source`` is always ``'manual'`` on M4 writes (proposal NG3 — no
-    CV/OCR path yet). ``scan_id`` stays NULL for the same reason.
-    ``corrected_manually`` stays False on insert — there's nothing to
-    correct yet; a future milestone that introduces scan-sourced
-    defaults will flip the flag when a user edits an auto-extracted
-    value.
+    CV/OCR path on this endpoint). ``scan_id`` stays NULL for the same
+    reason. ``corrected_manually`` stays False on insert.
 
     Parameters:
         page_id: UUIDv7 of the target page (path param).
@@ -782,8 +774,6 @@ async def upsert_item_result(
         NotFoundError: When the page or template_item is not reachable
             by the current user, or when the template_item belongs to
             a template different from the page's ``template_id``.
-        HTTPException: 422 when the payload's value column type does
-            not match the target item's ``type`` (spec R3).
     """
 
     page = await _fetch_page_or_404(session, current_user, page_id)
@@ -801,8 +791,6 @@ async def upsert_item_result(
     if item.template_id != page.template_id:
         raise NotFoundError("Template item not found on this page's template")
 
-    value_bool, value_text, value_number = _resolve_value_by_type(item, payload)
-
     # Upsert: does a row already exist for (page, item)?
     existing_stmt = page_scoped_select(ItemResult, current_user).where(
         ItemResult.page_instance_id == page.id,
@@ -814,17 +802,13 @@ async def upsert_item_result(
         result = ItemResult(
             page_instance_id=page.id,
             template_item_id=item.id,
-            value_bool=value_bool,
-            value_text=value_text,
-            value_number=value_number,
+            value_bool=payload.value_bool,
             source="manual",
             corrected_manually=False,
         )
         session.add(result)
     else:
-        existing.value_bool = value_bool
-        existing.value_text = value_text
-        existing.value_number = value_number
+        existing.value_bool = payload.value_bool
         existing.source = "manual"
         result = existing
 
@@ -1006,102 +990,6 @@ async def _fetch_template_item_or_404(
     if item is None:
         raise NotFoundError("Template item not found")
     return item
-
-
-def _resolve_value_by_type(
-    item: TemplateItem,
-    payload: ItemResultUpsertRequest,
-) -> tuple[bool | None, str | None, Decimal | None]:
-    """Map the payload's non-null value column to the item's ``type``.
-
-    Returns a ``(value_bool, value_text, value_number)`` triple where
-    exactly one entry is non-null — the one matching the target
-    item's declared type. The schema validator has already ensured the
-    payload itself carries exactly one non-null value; this helper
-    checks that the column the payload picked matches the item's
-    ``type`` (checkbox → value_bool, etc.).
-
-    For text items, an incoming empty string is normalized to NULL
-    per spec R3. Without this the DB CHECK would accept the row
-    (``value_text=''`` is "non-null") but the UI's "cleared field"
-    affordance would silently persist as an empty string instead of
-    a NULL. Normalizing here keeps the wire-level "exactly one" rule
-    aligned with the user's intent.
-
-    Parameters:
-        item: The target :class:`TemplateItem` whose ``type`` drives
-            the mapping.
-        payload: Validated :class:`ItemResultUpsertRequest`; one and
-            only one of its three value fields is non-null.
-
-    Returns:
-        A 3-tuple ``(value_bool, value_text, value_number)``. The
-        non-null entry matches ``item.type``; the other two are
-        ``None``.
-
-    Raises:
-        HTTPException: 422 when the payload's non-null column does
-            not match the target item's declared ``type``. Message
-            names both sides so the frontend can surface an inline
-            error on the right cell.
-    """
-
-    if item.type == "checkbox":
-        if payload.value_bool is None:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=(
-                    "Template item type 'checkbox' requires value_bool; "
-                    "got a non-bool value column instead."
-                ),
-            )
-        return (payload.value_bool, None, None)
-
-    if item.type == "text":
-        if payload.value_text is None:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=(
-                    "Template item type 'text' requires value_text; "
-                    "got a non-text value column instead."
-                ),
-            )
-        # Spec R3: empty string normalized to NULL. But we can't return
-        # (None, None, None) — that violates exactly-one at the DB
-        # CHECK. When the caller explicitly sends an empty string, we
-        # still must write exactly one non-null value; we interpret
-        # that as "clear me" and raise 422 so the frontend instead
-        # uses DELETE (or a future "clear" endpoint) to remove the row.
-        # M4 scope: treat "" as a validation error rather than a hidden
-        # delete, to keep the behavior explicit. If product later wants
-        # the "" → delete UX, we add it as a separate feature.
-        if payload.value_text == "":
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=(
-                    "Empty value_text is not a valid write; DELETE the "
-                    "item_result instead to clear it."
-                ),
-            )
-        return (None, payload.value_text, None)
-
-    if item.type == "number":
-        if payload.value_number is None:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=(
-                    "Template item type 'number' requires value_number; "
-                    "got a non-number value column instead."
-                ),
-            )
-        return (None, None, payload.value_number)
-
-    # Unknown item.type — the CHECK on template_items should prevent
-    # this, but be defensive: we refuse to invent a mapping.
-    raise HTTPException(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-        detail=f"Unsupported template item type: {item.type!r}",
-    )
 
 
 __all__ = ["challenges_pages_router", "pages_router"]

@@ -67,7 +67,12 @@ def test_i18n_key_parity_between_locales() -> None:
 
 
 def test_all_spec_required_keys_present() -> None:
-    """Spec i18n-a — the full 10-key contract is present in both locales."""
+    """Spec i18n-a — the post-checkbox-only key contract is present in both locales.
+
+    Post-M7 polish (ADR-039 promoted): ``text_hint`` and
+    ``number_hint`` were removed alongside the type discriminator
+    they served. The remaining contract is 8 keys.
+    """
 
     required_keys = {
         "day_of_total",
@@ -77,8 +82,6 @@ def test_all_spec_required_keys_present() -> None:
         "qr_placeholder_label",
         "footer_brand",
         "checkbox_hint",
-        "text_hint",
-        "number_hint",
         "generated_label",
     }
     for lang in ("es", "en"):

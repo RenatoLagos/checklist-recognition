@@ -23,9 +23,9 @@ def test_render_emits_real_pdf_bytes() -> None:
         template_language="es",
         paper_size="A4",
         items=[
-            RenderItem(type="checkbox", label="Agua 2L", position_index=0),
-            RenderItem(type="text", label="Reflexión", position_index=1),
-            RenderItem(type="number", label="Pasos caminados", position_index=2),
+            RenderItem(label="Agua 2L", position_index=0),
+            RenderItem(label="Reflexión", position_index=1),
+            RenderItem(label="Pasos caminados", position_index=2),
         ],
         challenge_day=7,
         challenge_total=30,
@@ -69,7 +69,7 @@ def test_render_emits_pdf_with_embedded_qr(tmp_path: object) -> None:
         template_language="es",
         paper_size="A4",
         items=[
-            RenderItem(type="checkbox", label="Agua 2L", position_index=0),
+            RenderItem(label="Agua 2L", position_index=0),
         ],
         challenge_day=7,
         challenge_total=30,

@@ -1,15 +1,19 @@
 """ORM model for the ``template_items`` table.
 
-A **template item** is a single cell on a printed page — a checkbox, a
-free-text field, or a numeric entry. Items belong to a template and are
-ordered by ``position_index`` (explicit integer, not relative) because the
+A **template item** is a single cell on a printed page — always a
+checkbox in v1. Items belong to a template and are ordered by
+``position_index`` (explicit integer, not relative) because the
 printable layout is position-sensitive and we want stable ordering even
 when items are inserted or removed later.
 
-``type`` is kept as a CHECK-constrained VARCHAR instead of a PG enum so
-adding a new item type is a regular ALTER TABLE rather than the ceremony
-of ``ALTER TYPE ... ADD VALUE`` (which can't run inside a transaction in
-older Postgres versions).
+**Checkbox-only invariant (post-M7 polish, ADR-039 promoted):**
+v1 supports a single item type — a printable checkbox cell — and
+neither the ORM nor the DB carries a ``type`` discriminator anymore.
+Migration 0006 dropped the ``type`` column and its CHECK constraint;
+any future second item type would land as a fresh column + migration,
+not a resurrection of the old polymorphic shape. See
+``docs/DB_SCHEMA.md`` and the ``polish-checkbox-only`` archive for the
+rationale.
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, String
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PgUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -28,7 +32,7 @@ if TYPE_CHECKING:
 
 
 class TemplateItem(Base, UUIDPrimaryKey, CreatedAtMixin):
-    """A single cell on a template's printable layout.
+    """A single checkbox cell on a template's printable layout.
 
     Attributes:
         template_id: FK to :class:`Template`. ``ON DELETE CASCADE`` — if
@@ -36,9 +40,6 @@ class TemplateItem(Base, UUIDPrimaryKey, CreatedAtMixin):
             independent meaning).
         label: Short text printed next to the cell (e.g. "Agua 2L").
         description: Optional longer explanation, not always rendered.
-        type: One of ``checkbox`` / ``text`` / ``number``. Enforced by a
-            named CHECK (``ck_template_items_type``) so dashboards can
-            rely on the discriminator without scanning all rows.
         position_index: Rendering order, ascending. Integer (not float)
             and not globally unique — two templates can each have their
             own position 0.
@@ -53,10 +54,6 @@ class TemplateItem(Base, UUIDPrimaryKey, CreatedAtMixin):
 
     __tablename__ = "template_items"
     __table_args__ = (
-        CheckConstraint(
-            "type IN ('checkbox', 'text', 'number')",
-            name="ck_template_items_type",
-        ),
         # Lookup pattern: "give me the items of template X in rendering order".
         # The composite index covers that with a single index scan.
         Index(
@@ -73,7 +70,6 @@ class TemplateItem(Base, UUIDPrimaryKey, CreatedAtMixin):
     )
     label: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(String(1024), nullable=True)
-    type: Mapped[str] = mapped_column(String(32), nullable=False)
     position_index: Mapped[int] = mapped_column(Integer, nullable=False)
     roi_config: Mapped[dict[str, Any]] = mapped_column(
         JSONB,

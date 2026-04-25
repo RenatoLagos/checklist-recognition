@@ -1,4 +1,4 @@
-"""Pure ROI bbox emission for boolean items on a printed page (M7).
+"""Pure ROI bbox emission for items on a printed page (M7 + post-M7 polish).
 
 The scan pipeline (M7 / ADR-041) needs deterministic checkbox geometry
 to crop the right region out of a photographed page. Rather than build a
@@ -7,6 +7,12 @@ layout assumptions ``page.html.j2`` + ``page.css`` use to render the
 PDF. As long as those assumptions stay frozen in lockstep, the bbox we
 emit at render time matches the position of the checkbox the user
 eventually fills in with a pen.
+
+**Checkbox-only invariant (post-M7 polish, ADR-039 promoted):** every
+item passed in is a checkbox, so this module no longer filters by type
+and the ``RoiInputItem`` DTO no longer carries a type discriminator.
+The list-of-items contract still matters because vertical position is a
+function of how many rows precede a given item.
 
 Coupling ledger (must move together):
 * ``@page`` margins in ``page.css`` — top/bottom 18mm, left/right 16mm.
@@ -30,7 +36,6 @@ with a static fixture and any layout drift fails loudly.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 from uuid import UUID
 
 
@@ -103,14 +108,14 @@ class RoiInputItem:
     is a single point-in-time snapshot; mutating the input mid-compute
     would be a footgun.
 
+    **Checkbox-only invariant (post-M7 polish):** every input is a
+    checkbox, so the previous ``type`` discriminator is gone.
+
     Attributes:
         template_item_id: UUID (or its string form) of the source
             ``TemplateItem``. Becomes the dict key in the output map.
             Accepting both shapes keeps the call site free of
             ``str(uuid)`` boilerplate.
-        type: One of ``checkbox`` / ``text`` / ``number``. ROI emission
-            in M7 is boolean-only (ADR-039) — text and number items
-            are silently dropped from the output map.
         position_index: Sort key. The renderer filters + sorts before
             calling; we inherit that order to compute vertical
             position. Two items must NOT share a position_index on the
@@ -118,7 +123,6 @@ class RoiInputItem:
     """
 
     template_item_id: UUID | str
-    type: str
     position_index: int
 
 
@@ -126,28 +130,25 @@ def compute_roi_map(
     items: list[RoiInputItem],
     paper_size: str,
 ) -> dict[str, dict[str, float]]:
-    """Compute per-boolean-item ROI bboxes for a printed page.
+    """Compute per-item ROI bboxes for a printed page.
 
     Mirrors the layout assumptions baked into ``page.html.j2`` and
     ``page.css``. Returns a dict keyed by stringified
     ``template_item_id`` whose values are ``{x, y, w, h}`` in
     page-relative fractions on ``[0, 1]``.
 
-    Only items with ``type == "checkbox"`` appear in the output. Text
-    and number items are skipped per ADR-039 (M7 boolean-only). The
-    full list is still passed in (with all types) because the vertical
-    offset of any given checkbox depends on how many earlier rows
-    appear above it on the printed page — including non-boolean rows.
+    Every item in ``items`` produces a bbox — the previous boolean-only
+    filter is gone after the post-M7 polish (every item is now a
+    checkbox by definition).
 
     Args:
         items: All active items in render order. Each carries the
-            ``template_item_id`` (used as the output key), the
-            ``type`` discriminator, and the ``position_index``. The
-            input list MUST already be filtered to active items and
-            sorted by ``position_index`` ascending — same contract
-            ``render_html`` consumes. We do NOT re-sort here so a
-            caller that needs a different order (e.g. a hypothetical
-            multi-section layout) gets predictable output.
+            ``template_item_id`` (used as the output key) and the
+            ``position_index``. The input list MUST already be filtered
+            to active items and sorted by ``position_index`` ascending —
+            same contract ``render_html`` consumes. We do NOT re-sort
+            here so a caller that needs a different order gets
+            predictable output.
         paper_size: ``"A4"`` or ``"Letter"`` — drives the page
             dimensions. Unknown values raise ``ValueError`` rather
             than silently defaulting; a typo at the router would
@@ -156,10 +157,9 @@ def compute_roi_map(
 
     Returns:
         ``dict[str, dict[str, float]]`` — ``{"<uuid_str>": {"x": ...,
-        "y": ..., "w": ..., "h": ...}}``. Empty dict when no boolean
-        items appear in ``items``. The dict is freshly allocated; the
-        caller can safely mutate it (e.g. merge into existing
-        ``roi_config`` JSON).
+        "y": ..., "w": ..., "h": ...}}``. Empty dict when ``items`` is
+        empty. The dict is freshly allocated; the caller can safely
+        mutate it (e.g. merge into existing ``roi_config`` JSON).
 
     Raises:
         ValueError: When ``paper_size`` is not in
@@ -200,9 +200,6 @@ def compute_roi_map(
     # but with the contract above (filtered + sorted), the two are
     # identical. We iterate over the input list directly.
     for row_idx, item in enumerate(items):
-        if item.type != "checkbox":
-            continue
-
         row_top_mm = items_top_mm + row_idx * _ITEM_ROW_HEIGHT_MM
         checkbox_top_mm = row_top_mm + half_gap_mm
         checkbox_left_mm = content_right_mm - _CHECKBOX_SIZE_MM

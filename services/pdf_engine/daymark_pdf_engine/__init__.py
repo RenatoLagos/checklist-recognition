@@ -4,11 +4,16 @@ Public API is intentionally narrow: the API router only needs the
 orchestrator (:func:`render_page_to_path`) and the DTO
 (:class:`RenderItem`). The rest is exported so unit tests can exercise
 each layer in isolation without reaching into submodules.
+
+**Checkbox-only invariant (post-M7 polish, ADR-039 promoted):** the
+``ItemType`` literal alias and the per-row ``type`` discriminator on
+:class:`RenderItem` / :class:`RoiInputItem` are gone. Every rendered
+item is implicitly a checkbox.
 """
 
 from __future__ import annotations
 
-from .context import ItemType, RenderItem, build_context
+from .context import RenderItem, build_context
 from .i18n import DEFAULT_LANG, STRINGS, get_strings
 from .io import render_page_to_path
 from .qr import build_qr_payload, encode_qr_png, qr_data_uri
@@ -21,7 +26,6 @@ __all__ = [
     # Orchestrator — the router's entry point.
     "render_page_to_path",
     # DTOs + context plumbing.
-    "ItemType",
     "RenderItem",
     "build_context",
     # Render primitives — exposed for tests + potential CLI reuse.

@@ -9,6 +9,15 @@ declarative SQLAlchemy 2 models in `apps/api/daymark_api/models/` are a
 query-time convenience, NOT a source of truth. `Base.metadata.create_all()`
 is never called outside Alembic's autogenerate diffing.
 
+> **Checkbox-only invariant (post-M7 polish, ADR-039 promoted):**
+> migration `0006_drop_text_number` is the forward-only step that
+> committed Daymark to a single template-item kind — checkbox. The
+> previously-polymorphic `template_items.type`,
+> `item_results.value_text`, `item_results.value_number`, and the
+> `ck_item_results_exactly_one_value` CHECK are gone; `value_bool` is
+> NOT NULL. Forward auditors looking for the data-loss boundary should
+> read `apps/api/alembic/versions/0006_drop_text_number.py` first.
+
 Design invariants the rest of the app relies on:
 
 - **UUID v7 primary keys**, generated application-side via
@@ -25,9 +34,10 @@ Design invariants the rest of the app relies on:
   are append-only (`CreatedAtMixin`); only `templates` carries
   `updated_at` (`TimestampMixin`) and therefore owns the one trigger.
 - **CHECK constraints over PG ENUMs** for enum-like strings
-  (`template_items.type`, `challenges.status`, `scans.processing_status`,
+  (`challenges.status`, `scans.processing_status`,
   `item_results.source`) — adding a value is a plain `ALTER TABLE`
-  instead of the `ALTER TYPE ... ADD VALUE` ceremony.
+  instead of the `ALTER TYPE ... ADD VALUE` ceremony. (`template_items.type`
+  used to live in this list pre-0006; it has been removed entirely.)
 
 ---
 
@@ -78,8 +88,10 @@ table with a trigger.
 
 ### `template_items`
 
-A single cell on a template's printable layout (checkbox, text, or
-number). Append-only (`CreatedAtMixin`).
+A single checkbox cell on a template's printable layout. Append-only
+(`CreatedAtMixin`). The `type` column was dropped in migration 0006
+(checkbox-only invariant); historical schemas had a `VARCHAR(32) NOT
+NULL` `type` field with a `ck_template_items_type` CHECK.
 
 | Column          | Type            | Nullable | Notes                                                       |
 |-----------------|-----------------|----------|-------------------------------------------------------------|
@@ -87,7 +99,6 @@ number). Append-only (`CreatedAtMixin`).
 | `template_id`   | `UUID`          | NOT NULL | FK → `templates.id` **ON DELETE CASCADE**.                  |
 | `label`         | `VARCHAR(255)`  | NOT NULL | Printed next to the cell.                                   |
 | `description`   | `VARCHAR(1024)` | NULL     | Optional long form.                                         |
-| `type`          | `VARCHAR(32)`   | NOT NULL | CHECK (`ck_template_items_type`): `checkbox / text / number`. |
 | `position_index`| `INTEGER`       | NOT NULL | Rendering order, per-template (not globally unique).        |
 | `roi_config`    | `JSONB`         | NOT NULL | `DEFAULT '{}'::jsonb`; CV region-of-interest hints.         |
 | `is_required`   | `BOOLEAN`       | NOT NULL | `DEFAULT false`; reserved for future validation.            |
@@ -186,17 +197,17 @@ meaningful state machine and `processed_at` tracks its exit, not
 
 The final value for one template item on one page instance — a
 **decision**, not a history of attempts (the history lives in `scans`).
-Exactly one result per `(page_instance, template_item)`.
+Exactly one result per `(page_instance, template_item)`. Migration 0006
+dropped `value_text` / `value_number` and the
+`ck_item_results_exactly_one_value` CHECK; `value_bool` is now NOT NULL.
 
 | Column                | Type            | Nullable | Notes                                                                  |
 |-----------------------|-----------------|----------|------------------------------------------------------------------------|
 | `id`                  | `UUID`          | NOT NULL | PK (`pk_item_results`); UUIDv7 from app.                               |
-| `page_instance_id`    | `UUID`          | NOT NULL | FK → `page_instances.id` **ON DELETE RESTRICT**.                       |
+| `page_instance_id`    | `UUID`          | NOT NULL | FK → `page_instances.id` **ON DELETE CASCADE** (M4 / 0002).            |
 | `template_item_id`    | `UUID`          | NOT NULL | FK → `template_items.id` **ON DELETE RESTRICT**.                       |
 | `scan_id`             | `UUID`          | NULL     | FK → `scans.id` **ON DELETE SET NULL** (manual entries have no scan).  |
-| `value_bool`          | `BOOLEAN`       | NULL     | Set when `template_item.type = 'checkbox'`.                            |
-| `value_text`          | `VARCHAR(2048)` | NULL     | Set when `template_item.type = 'text'`.                                |
-| `value_number`        | `NUMERIC`       | NULL     | Set when `template_item.type = 'number'` (arbitrary precision).        |
+| `value_bool`          | `BOOLEAN`       | NOT NULL | The checkbox value. NOT NULL after 0006.                               |
 | `confidence`          | `NUMERIC`       | NULL     | Worker confidence 0.0 — 1.0; NULL for `manual`.                        |
 | `source`              | `VARCHAR(16)`   | NOT NULL | CHECK (`ck_item_results_source`): `cv / ocr / manual`.                 |
 | `corrected_manually`  | `BOOLEAN`       | NOT NULL | `DEFAULT false`; orthogonal to `source` — see Learned below.           |
@@ -307,10 +318,13 @@ Named constraints (search by name if the app surfaces `IntegrityError`):
 
 **Check constraints**
 
-- `ck_template_items_type` — `type IN ('checkbox', 'text', 'number')`
 - `ck_challenges_status` — `status IN ('active', 'completed', 'abandoned')`
 - `ck_scans_processing_status` — `processing_status IN ('pending', 'processing', 'completed', 'failed', 'needs_review')`
 - `ck_item_results_source` — `source IN ('cv', 'ocr', 'manual')`
+
+> Removed in migration 0006: `ck_template_items_type`,
+> `ck_item_results_exactly_one_value`. See the checkbox-only invariant
+> note at the top of this document.
 
 **Foreign keys**
 
@@ -320,7 +334,7 @@ Named constraints (search by name if the app surfaces `IntegrityError`):
 - `fk_page_instances_template_id_templates` — RESTRICT
 - `fk_page_instances_challenge_id_challenges` — RESTRICT
 - `fk_scans_page_instance_id_page_instances` — RESTRICT
-- `fk_item_results_page_instance_id_page_instances` — RESTRICT
+- `fk_item_results_page_instance_id_page_instances` — CASCADE (M4 / 0002)
 - `fk_item_results_template_item_id_template_items` — RESTRICT
 - `fk_item_results_scan_id_scans` — SET NULL
 - `fk_audit_logs_user_id_users` — SET NULL
@@ -363,6 +377,11 @@ table adopts `TimestampMixin`, its migration MUST add an analogous
 
 ## Versioning Notes
 
+- **Item-type catalog (post-M7).** v1 supports only boolean (checkbox)
+  template items per ADR-039 (promoted from "scope deferral" to
+  permanent product call by migration 0006). Any future second item
+  type would land as a fresh column + migration; we do not plan to
+  resurrect the polymorphic shape that 0006 destroyed.
 - **`templates.version`** — application-level integer, bumped whenever
   a breaking layout change ships. The migration sets `DEFAULT 1`.
   The bump is an application-level decision; the DB does not enforce

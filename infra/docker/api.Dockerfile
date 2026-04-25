@@ -76,6 +76,12 @@ COPY apps/api/daymark_api /app/daymark_api
 # so the renderer must live at /app/services/pdf_engine.
 COPY services/pdf_engine /app/services/pdf_engine
 
+# Same pattern for the scan engine (M7 / ADR-038). System libs (libzbar0,
+# libgl1, libglib2.0-0) are already installed above. Package body is
+# empty in M7 Phase 1 but the editable install still needs the path on
+# disk so the .pth file resolves at import time.
+COPY services/scan_engine /app/services/scan_engine
+
 # Install the project + its runtime deps AND the dev extras (pytest,
 # pytest-asyncio, httpx, asgi-lifespan, ruff, mypy) so `make test-api`
 # can exec pytest inside this container. The image is local/dev-only;

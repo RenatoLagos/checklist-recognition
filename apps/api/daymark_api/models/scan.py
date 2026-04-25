@@ -28,6 +28,7 @@ from daymark_api.core.base import Base, CreatedAtMixin, UUIDPrimaryKey
 if TYPE_CHECKING:
     from daymark_api.models.item_result import ItemResult
     from daymark_api.models.page_instance import PageInstance
+    from daymark_api.models.user import User
 
 
 class Scan(Base, UUIDPrimaryKey, CreatedAtMixin):
@@ -38,6 +39,11 @@ class Scan(Base, UUIDPrimaryKey, CreatedAtMixin):
             RESTRICT`` — scans are evidence; losing the source page
             without resolving its scans first would produce orphaned
             JSON blobs we can't map back to reality.
+        uploaded_by_user_id: FK to :class:`User`. ``ON DELETE
+            RESTRICT`` (M7 / ADR-038) — scans are PII-bearing; the user
+            row that owns them cannot vanish out from under them.
+            ``NOT NULL`` from migration 0004 because the upload path
+            ships in M7 and there are no pre-existing rows to backfill.
         image_path: Where the uploaded image lives (local disk in v1,
             object storage later). The worker reads from here.
         processing_status: One of ``pending`` / ``processing`` /
@@ -68,6 +74,16 @@ class Scan(Base, UUIDPrimaryKey, CreatedAtMixin):
         ForeignKey("page_instances.id", ondelete="RESTRICT"),
         nullable=False,
     )
+    # M7 / migration 0004 — every scan attributable to its uploader.
+    # Not nullable because the upload endpoint that creates scan rows
+    # ships in this same milestone, so there is no legacy NULL state to
+    # carry. ``ON DELETE RESTRICT`` matches the page-instance FK above:
+    # we never silently lose evidence-bearing rows.
+    uploaded_by_user_id: Mapped["uuid.UUID"] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
     image_path: Mapped[str] = mapped_column(String(512), nullable=False)
     processing_status: Mapped[str] = mapped_column(
         String(32),
@@ -86,6 +102,14 @@ class Scan(Base, UUIDPrimaryKey, CreatedAtMixin):
     page_instance: Mapped["PageInstance"] = relationship(
         "PageInstance",
         back_populates="scans",
+    )
+    # No back_populates on User: User.scans is a v2 affordance — M7 only
+    # needs the forward FK for query-side scoping (``WHERE
+    # scans.uploaded_by_user_id = :user_id``). Adding the reverse
+    # collection now would force a cascade decision we don't yet need.
+    uploaded_by: Mapped["User"] = relationship(
+        "User",
+        foreign_keys=[uploaded_by_user_id],
     )
     item_results: Mapped[list["ItemResult"]] = relationship(
         "ItemResult",

@@ -87,7 +87,9 @@ from uuid import UUID
 
 from daymark_pdf_engine import (
     RenderItem,
+    RoiInputItem,
     build_qr_payload,
+    compute_roi_map,
     encode_qr_png,
     qr_data_uri,
     render_page_to_path,
@@ -554,6 +556,65 @@ async def render_page(
     page.pdf_file_path = str(final_path)
     page.rendered_at = datetime.now(tz=timezone.utc)
     page.qr_payload = qr_payload
+
+    # M7 / ADR-041 — ROI emission. After the file lands and BEFORE the
+    # commit, compute per-checkbox bboxes and assign them onto the
+    # active template items in the same transaction. The render is
+    # already past its failure point (renderer raised → we're in the
+    # except branch above), so an exception here means the layout
+    # constants themselves are wrong — surface as RenderError(500)
+    # and unlink the file.
+    #
+    # We pass the FULL active item list (including non-boolean rows) so
+    # ``compute_roi_map`` can compute correct vertical offsets for
+    # boolean items that sit below text/number rows; the function
+    # filters internally and only writes bboxes for checkbox items.
+    # SQLAlchemy needs the assignment shape to be a fresh dict (not an
+    # in-place mutation) for the JSONB column to flush — see ADR-041
+    # "merge into existing dict" debate; we picked replacement for
+    # forward simplicity.
+    try:
+        roi_inputs = [
+            RoiInputItem(
+                template_item_id=item.id,
+                type=item.type,
+                position_index=item.position_index,
+            )
+            for item in template.items
+            if item.is_active
+        ]
+        roi_map = compute_roi_map(items=roi_inputs, paper_size=template.paper_size)
+        # Index the active items by id once so the inner loop is O(1).
+        items_by_id = {item.id: item for item in template.items if item.is_active}
+        for tpl_item_id_str, bbox in roi_map.items():
+            tpl_item = items_by_id.get(UUID(tpl_item_id_str))
+            if tpl_item is None:
+                # Defensive: the key came from compute_roi_map which
+                # iterates the same list we just built, so this branch
+                # should be unreachable. Log + skip rather than abort
+                # the whole render — the row is still consistent.
+                logger.warning(
+                    "ROI map referenced unknown template_item_id=%s on page_id=%s",
+                    tpl_item_id_str,
+                    page.id,
+                )
+                continue
+            # Replace, don't merge: the bbox is the entire payload
+            # roi_config carries in M7 (ADR-041 last-write-wins). A
+            # fresh dict assignment marks the JSONB column dirty
+            # without needing flag_modified.
+            tpl_item.roi_config = dict(bbox)
+    except Exception as exc:  # noqa: BLE001 — the function only raises ValueError today
+        logger.exception("ROI emission failed for page_id=%s", page.id)
+        try:
+            final_path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning(
+                "Failed to unlink %s after ROI failure", final_path,
+                exc_info=True,
+            )
+        raise RenderError() from exc
+
     try:
         await session.commit()
     except SQLAlchemyError as exc:

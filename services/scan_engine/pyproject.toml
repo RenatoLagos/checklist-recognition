@@ -1,13 +1,23 @@
 [project]
-name = "daymark-scan_engine"
+name = "daymark-scan-engine"
 version = "0.0.0"
 description = "Daymark scan engine — deskew, fiducial detection, checkbox classification, and OCR for scanned pages."
 requires-python = ">=3.12,<3.13"
 dependencies = [
-  "opencv-python>=4.10,<5",
+  # Headless OpenCV: ~30-40MB smaller than opencv-python (no Qt/GTK
+  # GUI libs) and the API container is server-side anyway. ADR-038
+  # also drops paddleocr from M7 — boolean-only scope (ADR-039).
+  "opencv-python-headless>=4.10,<5",
   "pillow>=10,<11",
   "pyzbar>=0.1.9,<0.2",
-  "paddleocr>=2.8,<3",
+]
+
+[project.optional-dependencies]
+# Match apps/api/pyproject.toml's pytest major so test runs inside the
+# daymark-api container share a single pytest binary (M5 ADR-024 pattern
+# extended to scan_engine).
+dev = [
+  "pytest>=8.3.0,<9.0.0",
 ]
 
 [build-system]
@@ -15,4 +25,10 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
+# The distribution name is hyphenated (PEP 508), but the import path
+# stays underscored (`daymark_scan_engine`). Hatch builds the wheel
+# from the underscore module dir.
 packages = ["daymark_scan_engine"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

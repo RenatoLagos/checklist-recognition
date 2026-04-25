@@ -26,6 +26,13 @@ dependencies = [
     # on dev machines. See ADR-024 (M5 design): renderer lives in
     # `services/pdf_engine` for testability + future M7 reuse.
     "daymark-pdf-engine",
+    # Monorepo sibling: scan engine (M7 / ADR-038). Same workspace
+    # path-editable pattern as `daymark-pdf-engine`. Distribution name
+    # is hyphenated (PEP 508); import path is `daymark_scan_engine`.
+    # The package body is empty in M7 Phase 1 — this dep just needs to
+    # RESOLVE so the API container can ``import daymark_scan_engine``;
+    # internals are filled in Phase 2.
+    "daymark-scan-engine",
 ]
 
 [project.optional-dependencies]
@@ -60,6 +67,10 @@ packages = ["daymark_api"]
 # so `./services/pdf_engine` resolves correctly. Host-side `uv sync` isn't the
 # supported dev loop (tests run inside the container via `make test-api`).
 daymark-pdf-engine = { path = "./services/pdf_engine", editable = true }
+# M7 / ADR-038: scan engine wired identically to pdf_engine. The
+# Dockerfile COPYs services/scan_engine to /app/services/scan_engine
+# BEFORE `uv pip install` so the editable install resolves.
+daymark-scan-engine = { path = "./services/scan_engine", editable = true }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

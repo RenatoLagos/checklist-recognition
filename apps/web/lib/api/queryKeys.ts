@@ -71,6 +71,28 @@ export const keys = {
     all: () => ['scans'] as const,
     detail: (scanId: string) => ['scans', scanId] as const,
   },
+
+  // M10 (profile-landing). Single aggregated payload that powers `/`.
+  //
+  // The `windowDays` parameter narrows the heatmap window — it's part of the
+  // key so distinct windows are cached separately. `all()` is the
+  // partial-match bucket every M10-touching mutation invalidates from.
+  //
+  // Mutation-invalidation contract (per design): every mutation that creates
+  // or modifies a Scan, Challenge, or PageInstance MUST invalidate
+  // `keys.landing.all()` — the landing payload reflects fresh aggregations,
+  // so a stale cache after the user creates / confirms / completes anything
+  // would silently lie on the home page. Templates are also wired in for the
+  // same reason (a brand new template can change a card's "items checked"
+  // shape via item count if the user picks it for a new page later) — cheap
+  // safety net, no perceptible cost.
+  landing: {
+    all: () => ['landing'] as const,
+    detail: (windowDays?: number) =>
+      windowDays === undefined
+        ? (['landing'] as const)
+        : (['landing', windowDays] as const),
+  },
 } as const;
 
 export type QueryKeys = typeof keys;

@@ -43,7 +43,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <header className="sticky top-0 z-40 border-b bg-background/80 backdrop-blur-sm">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4">
           <Link
-            href="/habits"
+            href="/"
             className="font-heading text-base font-semibold tracking-tight"
           >
             Daymark

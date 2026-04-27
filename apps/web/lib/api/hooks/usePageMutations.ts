@@ -101,6 +101,12 @@ export function useCreatePage(challengeId: string) {
         queryClient.invalidateQueries({
           queryKey: keys.challenges.list(),
         }),
+        // M10: a fresh page changes the challenge's progress denominator
+        // (no scans yet, but the elapsed-days count is what's displayed
+        // on the landing card).
+        queryClient.invalidateQueries({
+          queryKey: keys.landing.all(),
+        }),
       ]);
     },
     onError: (error) => {
@@ -203,6 +209,11 @@ export function useDeletePage(pageId: string, challengeId: string) {
         }),
         queryClient.invalidateQueries({
           queryKey: keys.challenges.list(),
+        }),
+        // M10: dropping a page reduces the challenge's elapsed/scanned
+        // pool, which can change progress / heatmap on the landing.
+        queryClient.invalidateQueries({
+          queryKey: keys.landing.all(),
         }),
       ]);
     },

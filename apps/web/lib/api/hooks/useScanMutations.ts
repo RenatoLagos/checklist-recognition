@@ -99,9 +99,20 @@ export function useUploadScan() {
     onSuccess: async () => {
       // No success toast here — the wizard's "Procesar" step indicator
       // signals progress without doubling up. Sonner stays for errors.
-      await queryClient.invalidateQueries({
-        queryKey: keys.scans.all(),
-      });
+      // M10: a freshly uploaded scan can flip a heatmap cell from
+      // "no entry" to "filled" once the pipeline ingests it. Invalidating
+      // the landing key here is mostly preventive — the actual percent
+      // numbers come from the confirm step which has its own invalidation
+      // — but kicking the cache once at upload makes the home page's
+      // heatmap reactive even if the user never explicitly confirms.
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: keys.scans.all(),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: keys.landing.all(),
+        }),
+      ]);
     },
     onError: (error) => {
       // 413 / 415 / 422 / 500 all land here. No cache mutation — the
@@ -149,6 +160,10 @@ export function useConfirmScan(
       toast.success('Resultados guardados');
       // D12-derived: page-local + scan-local invalidation. NOT
       // `keys.challenges.*` — confirm doesn't touch challenge counts.
+      // M10: confirm flips item_results, which IS what the landing
+      // payload's per-day percent + heatmap + good-day-driven progress
+      // and streak are computed from. Invalidate the landing key so the
+      // home page reflects the freshly confirmed scan immediately.
       await Promise.all([
         queryClient.invalidateQueries({
           queryKey: keys.scans.detail(scanId),
@@ -158,6 +173,9 @@ export function useConfirmScan(
         }),
         queryClient.invalidateQueries({
           queryKey: keys.pages.list(challengeId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: keys.landing.all(),
         }),
       ]);
     },

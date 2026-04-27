@@ -127,3 +127,57 @@
     @apply font-sans;
     }
 }
+
+/*
+  react-calendar-heatmap styles — scoped under .landing-heatmap so they
+  only affect the M10 home-page heatmap and not any future heatmap usage.
+  We intentionally do NOT import the library's bundled
+  `dist/styles.css` because its GitHub-green palette clashes with the
+  Daymark monochrome theme. The classes below are the minimum the lib
+  needs (`.color-empty`, `.color-scale-1` … `.color-scale-5`) plus the
+  default `.react-calendar-heatmap` SVG layout reset.
+*/
+.landing-heatmap .react-calendar-heatmap text {
+  font-size: 9px;
+  fill: var(--muted-foreground);
+}
+.landing-heatmap .react-calendar-heatmap rect {
+  rx: 1.5;
+  ry: 1.5;
+}
+.landing-heatmap .react-calendar-heatmap .color-empty {
+  fill: var(--muted);
+}
+.landing-heatmap .react-calendar-heatmap .color-scale-1 {
+  fill: oklch(0.85 0.02 250);
+}
+.landing-heatmap .react-calendar-heatmap .color-scale-2 {
+  fill: oklch(0.72 0.04 250);
+}
+.landing-heatmap .react-calendar-heatmap .color-scale-3 {
+  fill: oklch(0.6 0.06 250);
+}
+.landing-heatmap .react-calendar-heatmap .color-scale-4 {
+  fill: oklch(0.48 0.08 250);
+}
+.landing-heatmap .react-calendar-heatmap .color-scale-5 {
+  fill: oklch(0.36 0.1 250);
+}
+.dark .landing-heatmap .react-calendar-heatmap .color-empty {
+  fill: var(--muted);
+}
+.dark .landing-heatmap .react-calendar-heatmap .color-scale-1 {
+  fill: oklch(0.4 0.04 250);
+}
+.dark .landing-heatmap .react-calendar-heatmap .color-scale-2 {
+  fill: oklch(0.5 0.06 250);
+}
+.dark .landing-heatmap .react-calendar-heatmap .color-scale-3 {
+  fill: oklch(0.62 0.08 250);
+}
+.dark .landing-heatmap .react-calendar-heatmap .color-scale-4 {
+  fill: oklch(0.74 0.1 250);
+}
+.dark .landing-heatmap .react-calendar-heatmap .color-scale-5 {
+  fill: oklch(0.86 0.12 250);
+}

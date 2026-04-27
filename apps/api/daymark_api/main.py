@@ -46,6 +46,7 @@ from daymark_api.core.errors import register_error_handlers
 from daymark_api.core.seed import ensure_default_user
 from daymark_api.models.user import User
 from daymark_api.routers.challenges import router as challenges_router
+from daymark_api.routers.landing import router as landing_router
 from daymark_api.routers.pages import (
     PDF_ROOT,
     challenges_pages_router,
@@ -221,5 +222,12 @@ v1_router.include_router(pages_router)
 # scan resource has no parent in the URL hierarchy: uploads carry their
 # own QR identification and the FE polls /scans/{id} directly.
 v1_router.include_router(scans_router)
+# M10 — landing domain. Single GET-only endpoint that aggregates the
+# user's profile + global stats + per-challenge cards + calendar
+# heatmap into one response. The aggregation service eager-loads the
+# full Challenge → PageInstance → (Scan, ItemResult, Template → Items)
+# tree in a single bounded JOIN per request — see
+# ``daymark_api.services.landing.build_landing_response``.
+v1_router.include_router(landing_router)
 
 app.include_router(v1_router)

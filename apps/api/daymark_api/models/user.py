@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import String
+from sqlalchemy import String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from daymark_api.core.base import Base, CreatedAtMixin, UUIDPrimaryKey
@@ -33,12 +33,27 @@ class User(Base, UUIDPrimaryKey, CreatedAtMixin):
             pages. Non-null because every template header needs *some*
             name; callers must fall back to the email's local part before
             inserting if they have nothing better.
+        avatar_url: Optional URL or local path to a profile image used
+            on the landing page header (M10 / migration 0008). Nullable
+            because v1 ships without an edit endpoint — the UI falls
+            back to a placeholder when this column is NULL. Capped at
+            1024 chars to match the DB column.
+        bio: Optional free-form short description shown on the landing
+            page header (M10 / migration 0008). ``Text`` (unbounded) at
+            the DB level — the wire schema decides the rendered cap if
+            an edit endpoint ships later.
     """
 
     __tablename__ = "users"
 
     email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
     display_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # M10 / migration 0008: profile-display fields surfaced by the new
+    # ``GET /api/v1/landing`` endpoint. Both nullable, no default — the
+    # existing single-user stub row continues to satisfy the schema
+    # with NULLs in both new columns until a future edit endpoint ships.
+    avatar_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    bio: Mapped[str | None] = mapped_column(Text(), nullable=True)
 
     templates: Mapped[list["Template"]] = relationship(
         "Template",

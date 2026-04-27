@@ -67,3 +67,7 @@ export type { ScanReadResponse, UseScanOptions } from './useScans';
 
 export { useUploadScan, useConfirmScan } from './useScanMutations';
 export type { UploadScanVariables } from './useScanMutations';
+
+// M10 — profile-landing.
+export { useLanding } from './useLanding';
+export type { UseLandingOptions } from './useLanding';

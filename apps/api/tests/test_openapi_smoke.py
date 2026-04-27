@@ -60,6 +60,10 @@ _M2_ROUTES: list[tuple[str, set[str]]] = [
     ("/api/v1/scans", {"post"}),
     ("/api/v1/scans/{scan_id}", {"get"}),
     ("/api/v1/scans/{scan_id}/confirm", {"patch"}),
+    # M10 — landing domain. Single GET endpoint under the ``landing``
+    # tag that aggregates the user's profile, global stats,
+    # per-challenge cards, and calendar heatmap into one response.
+    ("/api/v1/landing", {"get"}),
 ]
 """Canonical (path, {methods}) pairs for every route M2 ships.
 
@@ -69,7 +73,7 @@ renamed, or has its method set narrowed. Keeping this list small and
 flat makes failures obvious: the diff names the missing path.
 """
 
-_ALLOWED_TAGS: set[str] = {"v1", "templates", "challenges", "pages", "scans"}
+_ALLOWED_TAGS: set[str] = {"v1", "templates", "challenges", "pages", "scans", "landing"}
 """Tags every operation MUST declare at least one of.
 
 ``v1`` covers the health + me endpoints mounted directly on the

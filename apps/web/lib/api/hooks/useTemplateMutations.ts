@@ -8,6 +8,14 @@
 //     dirties (per D9). create → list; update/delete → list + detail(id).
 //   - onError: toast.error(normalizeApiError(err)). We still rethrow so the
 //     caller can close the dialog / navigate / stay put as appropriate.
+//
+// M10 landing invalidation contract:
+//   Template metadata edits (paper_size, language, layout_config) AND template
+//   deletes affect the landing payload because the BE aggregation walks
+//   challenge → page → template → items to compute the per-day percent
+//   denominator. A page that points at the template will re-render with the
+//   new shape after a template change, so the home page's percent / streak /
+//   heatmap can shift. Cheap safety net.
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -36,7 +44,14 @@ export function useCreateTemplate() {
     },
     onSuccess: async () => {
       toast.success('Template created');
-      await queryClient.invalidateQueries({ queryKey: keys.templates.list() });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: keys.templates.list() }),
+        // M10: a fresh template doesn't touch existing landing aggregations
+        // immediately, but we keep the invariant simple and uniform — every
+        // template / page / scan / challenge mutation invalidates the landing
+        // key. Cost is one cheap revalidation; benefit is a single contract.
+        queryClient.invalidateQueries({ queryKey: keys.landing.all() }),
+      ]);
     },
     onError: (error) => {
       toast.error(error.message);
@@ -74,6 +89,10 @@ export function useUpdateTemplate(id: string) {
         queryClient.invalidateQueries({
           queryKey: keys.templates.detail(id),
         }),
+        // M10: template metadata can change the layout shape that pages
+        // reference — invalidate the landing key so per-day percent /
+        // heatmap re-aggregates if pages re-fetch with the new template.
+        queryClient.invalidateQueries({ queryKey: keys.landing.all() }),
       ]);
     },
     onError: (error) => {
@@ -106,6 +125,9 @@ export function useDeleteTemplate() {
         queryClient.invalidateQueries({
           queryKey: keys.templates.detail(id),
         }),
+        // M10: a soft-deleted template can break (or hide) page references
+        // it owns — invalidate the landing key.
+        queryClient.invalidateQueries({ queryKey: keys.landing.all() }),
       ]);
     },
     onError: (error) => {

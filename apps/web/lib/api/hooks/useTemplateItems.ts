@@ -7,6 +7,15 @@
 //   `version` field on every item change (ADR-010), and list rows carry
 //   that version in their badge, so the master list cache must re-read too.
 //
+// M10 rule — CRITICAL for the home page:
+//   Item-level mutations also invalidate `keys.landing.all()`. The per-day
+//   percent on the landing payload is `checked / total_count` where
+//   `total_count` = the live TemplateItem rows on the page's template.
+//   Adding / removing an item shifts the denominator on every page that
+//   uses the template — the heatmap cells, the per-challenge progress, and
+//   the streak ("good day" threshold) all recompute. A stale landing cache
+//   would silently lie until the next refetch.
+//
 // Conventions (mirror useTemplateMutations.ts):
 //   - Body typing comes from the generated schema (TemplateItemCreate /
 //     TemplateItemUpdate / TemplateItemReorderRequest).
@@ -44,6 +53,10 @@ async function invalidateTemplateCaches(
       queryKey: keys.templates.detail(templateId),
     }),
     queryClient.invalidateQueries({ queryKey: keys.templates.list() }),
+    // M10: items are the denominator for per-day percent on the landing
+    // payload — every item mutation can move "good day" booleans, which
+    // shifts streaks / progress / heatmap.
+    queryClient.invalidateQueries({ queryKey: keys.landing.all() }),
   ]);
 }
 

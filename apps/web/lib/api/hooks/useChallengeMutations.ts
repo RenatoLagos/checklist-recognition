@@ -5,11 +5,18 @@
 //   - Body + response types come from the generated schema so any server
 //     contract change breaks the call site at compile time.
 //   - onSuccess: toast.success + invalidate the dirtied keys.
-//       * create → invalidate keys.challenges.list()
-//       * update(id) → invalidate list() + detail(id)
-//       * delete(id) → invalidate list() + detail(id)
+//       * create → invalidate keys.challenges.list() + keys.landing.all()
+//       * update(id) → invalidate list() + detail(id) + keys.landing.all()
+//       * delete(id) → invalidate list() + detail(id) + keys.landing.all()
 //   - onError: toast.error(normalizeApiError(err)). The error is still
 //     rethrown so callers can close the dialog / stay on the page.
+//
+// M10 landing invalidation contract:
+//   Every challenge mutation (create / update / delete, including the FSM
+//   status transitions) MUST also invalidate `keys.landing.all()`. The
+//   landing payload aggregates global stats, the per-challenge cards, and
+//   the heatmap from the live state of the user's challenges, so a stale
+//   cache after mutating a challenge would silently lie on the home page.
 //
 // Status FSM + 422 handling:
 //   The server enforces the FSM in the router (_validate_status_transition)
@@ -52,9 +59,16 @@ export function useCreateChallenge() {
     },
     onSuccess: async () => {
       toast.success('Challenge created');
-      await queryClient.invalidateQueries({
-        queryKey: keys.challenges.list(),
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: keys.challenges.list(),
+        }),
+        // M10: a new challenge changes total / in-progress counts on the
+        // landing payload AND adds a card.
+        queryClient.invalidateQueries({
+          queryKey: keys.landing.all(),
+        }),
+      ]);
     },
     onError: (error) => {
       toast.error(error.message);
@@ -105,6 +119,12 @@ export function useUpdateChallenge(id: string) {
         queryClient.invalidateQueries({
           queryKey: keys.challenges.detail(id),
         }),
+        // M10: status flips to completed/abandoned change global stats AND
+        // freeze the card's streak / progress on the landing payload;
+        // metadata edits change the card's rendered name / dates.
+        queryClient.invalidateQueries({
+          queryKey: keys.landing.all(),
+        }),
       ]);
     },
     onError: (error) => {
@@ -146,6 +166,11 @@ export function useDeleteChallenge() {
         }),
         queryClient.invalidateQueries({
           queryKey: keys.challenges.detail(id),
+        }),
+        // M10: dropping a challenge changes total / in-progress / completed
+        // counts on the landing payload.
+        queryClient.invalidateQueries({
+          queryKey: keys.landing.all(),
         }),
       ]);
     },

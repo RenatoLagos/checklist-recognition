@@ -7,11 +7,16 @@
 // legs (text / number) and the exactly-one-of validator were removed from
 // the API surface.
 //
-// Invalidation scope (D10 — SINGLE key):
+// Invalidation scope (D10 — SINGLE key for the page detail; M10 adds the
+// landing key):
 //   - keys.pages.detail(pageId) — item_results are embedded in the page
 //     read response, so the page detail is the only cache carrying them.
 //     We deliberately do NOT invalidate the pages list: list rows expose
 //     only page-level metadata, not item_results.
+//   - keys.landing.all() — item_results are the input to the landing
+//     payload's per-day percent / streak / progress / heatmap. Toggling a
+//     checkbox can flip a "good day" boolean which moves the streak and
+//     a heatmap cell, so the home page must invalidate.
 //
 // Error handling:
 //   - 404 — page or template_item not resolvable through the user's scope.
@@ -63,9 +68,14 @@ export function useUpsertItemResult(pageId: string) {
     },
     onSuccess: async () => {
       toast.success('Saved');
-      await queryClient.invalidateQueries({
-        queryKey: keys.pages.detail(pageId),
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: keys.pages.detail(pageId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: keys.landing.all(),
+        }),
+      ]);
     },
     onError: (error) => {
       toast.error(error.message);

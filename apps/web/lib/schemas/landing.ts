@@ -26,6 +26,7 @@
 //   - challenges[i].start_date:        ISO-8601 date (YYYY-MM-DD)
 //   - challenges[i].end_date:          nullable ISO-8601 date
 //   - challenges[i].total_days:        int > 0
+//   - challenges[i].recent_rest_days:  array of ISO-8601 dates (defaults to [])
 //   - heatmap[i].date:        ISO-8601 date
 //   - heatmap[i].percent:     int 0..100
 //
@@ -70,6 +71,12 @@ export const challengeCardSchema = z.object({
   start_date: z.string().regex(isoDateRegex),
   end_date: z.string().regex(isoDateRegex).nullable(),
   total_days: z.number().int().gt(0),
+  // Forgiven rest days inside the active streak window. ISO-8601 date
+  // strings, sorted ascending by the BE. Empty for terminal statuses.
+  // The default([]) makes this field tolerant of older BE deploys
+  // that haven't shipped the field yet — the FE never crashes if the
+  // wire shape is one version behind.
+  recent_rest_days: z.array(z.string().regex(isoDateRegex)).default([]),
 });
 
 export type ChallengeCard = z.infer<typeof challengeCardSchema>;

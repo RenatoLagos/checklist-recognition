@@ -428,6 +428,145 @@ def _current_streak(
 
 
 # ---------------------------------------------------------------------------
+# Recent rest days (active-streak rest-day chip)
+# ---------------------------------------------------------------------------
+
+
+def _recent_rest_days(
+    *,
+    day_percents: DayPercents,
+    today: date,
+    start_date: date,
+    status: str,
+) -> list[date]:
+    """Return the dates of forgiven rest days inside the active streak.
+
+    Companion to :func:`_current_streak`. Whereas ``_current_streak``
+    returns just the streak length, this helper returns the **dates**
+    of the skipped / below-threshold days the two-day rule forgave
+    inside that same backward walk. The FE uses the list to render a
+    "your streak survived a slip" badge on the per-challenge card —
+    positive UX signal, NOT an error.
+
+    Semantics: a "rest day" here is a non-good day inside the active
+    streak window — i.e. a day that the backward walk reached AFTER
+    anchoring on at least one good day, AND before the walk broke
+    (two consecutive non-good days).
+
+    Algorithm:
+
+    1. Terminal challenges return ``[]`` — they have no "active"
+       streak, so the concept of an in-progress rest day doesn't
+       apply. ``best_streak_in_history`` does NOT surface rest days
+       (intentionally — historical max is a count, not a slip log).
+
+    2. Walk a date pointer from ``today`` backward, day-by-day,
+       stopping at ``start_date``.
+
+    3. Track ``gap_run`` (consecutive non-good days seen since the
+       last good day) and ``anchored`` (whether the walk has reached
+       at least one good day yet).
+
+    4. For each day ``d``:
+
+       * If good day → reset ``gap_run`` to 0; mark ``anchored``.
+       * If non-good day:
+
+         - If already anchored AND ``gap_run < 2`` → this is a
+           **forgiven rest day**. Record the date. Bump gap_run.
+         - If ``gap_run >= 2`` → STOP walking. The streak is broken;
+           further history is not "current".
+         - If not yet anchored → bump gap_run only. Pre-anchor
+           non-good days are not rest days; they're just the trailing
+           edge of a never-started streak.
+
+    5. Return the recorded dates **sorted ascending** so the FE shows
+       the oldest first. The walk records them newest-first because
+       it walks backward; the sort flips that. (Empty list when no
+       slips were forgiven.)
+
+    Note on the "two consecutive break" stop condition: when
+    ``gap_run >= 2`` the walk halts BEFORE recording the second gap,
+    so a pattern like ``G G G _ _ G`` (today=G, then two consecutive
+    skipped days, then a streak before that) records zero rest days
+    inside the active streak window — only today's G is on the active
+    chain, and there are no forgiven days between today and itself.
+
+    Parameters:
+        day_percents: Map from ``iso_date`` to integer percent. Same
+            input shape :func:`_current_streak` consumes.
+        today: Anchor day. Pages with ``iso_date > today`` should
+            already have been clipped out by the orchestrator.
+        start_date: The challenge's first day; the walk stops here.
+        status: Challenge status. Terminal statuses
+            (``completed`` / ``abandoned``) short-circuit to ``[]``.
+
+    Returns:
+        List of forgiven-rest-day dates, sorted ascending (oldest
+        first). Empty for terminal statuses, malformed inputs
+        (``start_date > today``), or active challenges where no
+        forgiven slip occurred.
+    """
+
+    # ---- 1. Terminal status short-circuit. -----------------------------
+    # Terminal challenges have no "active" rest days by definition —
+    # they're not on a streak the user is currently extending.
+    if status in _TERMINAL_STATUSES:
+        return []
+
+    # Defensive: malformed challenge with start_date > today has no
+    # active days yet, so no rest days either.
+    if start_date > today:
+        return []
+
+    # ---- 2. Walk backward from today, day-by-day. ---------------------
+    rest_days: list[date] = []
+    offset = 0
+    gap_run = 0
+    anchored = False
+
+    days_in_window = (today - start_date).days + 1
+
+    while offset < days_in_window:
+        cursor_date = today.fromordinal(today.toordinal() - offset)
+        is_good = _is_good_day(day_percents.get(cursor_date))
+
+        if is_good:
+            gap_run = 0
+            anchored = True
+        else:
+            gap_run += 1
+            if gap_run >= 2:
+                # Streak broken — stop BEFORE recording the second
+                # gap. The first of the pair (recorded on the previous
+                # iteration when gap_run was 1) was speculatively
+                # added if we were anchored; pop it back off because
+                # in hindsight it wasn't forgiven, it was the start
+                # of the break.
+                if rest_days and anchored:
+                    # The most recently recorded rest day is the
+                    # FIRST gap of the now-detected two-gap break.
+                    # Remove it so we don't surface a "rest day" that
+                    # actually broke the chain.
+                    last_recorded = rest_days[-1]
+                    if last_recorded == cursor_date + timedelta(days=1):
+                        rest_days.pop()
+                break
+            # gap_run is 1 here — only forgiven if we already
+            # anchored on a good day later in the walk. Pre-anchor
+            # non-good days are the trailing edge of a never-started
+            # streak, not a slip mid-streak.
+            if anchored:
+                rest_days.append(cursor_date)
+
+        offset += 1
+
+    # ---- 3. Sort ascending so the FE can render oldest-first. ---------
+    rest_days.sort()
+    return rest_days
+
+
+# ---------------------------------------------------------------------------
 # Best streak (historical scan, INCLUDING terminal challenges)
 # ---------------------------------------------------------------------------
 
@@ -1047,6 +1186,15 @@ async def build_landing_response(
             end_date=challenge.end_date,
         )
 
+        # Forgiven rest days inside the active streak window — empty
+        # for terminal statuses by design (see helper docstring).
+        rest_days = _recent_rest_days(
+            day_percents=day_percents,
+            today=today,
+            start_date=challenge.start_date,
+            status=challenge.status,
+        )
+
         # The DB-level CHECK constraint ``ck_challenges_status``
         # restricts ``challenge.status`` to the same values as the
         # :class:`ChallengeStatus` Literal — but the ORM column is
@@ -1062,6 +1210,7 @@ async def build_landing_response(
                 start_date=challenge.start_date,
                 end_date=challenge.end_date,
                 total_days=challenge.total_days,
+                recent_rest_days=rest_days,
             ),
         )
 
@@ -1132,5 +1281,6 @@ __all__ = [
     "_heatmap_cells",
     "_is_good_day",
     "_ordering",
+    "_recent_rest_days",
     "build_landing_response",
 ]

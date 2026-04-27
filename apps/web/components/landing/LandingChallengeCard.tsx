@@ -20,14 +20,14 @@
 //     (active challenge that hasn't reached its terminal day yet).
 //   - "Day N of total_days" — gives the user the where-am-I-in-this-challenge
 //     anchor without forcing a click into the detail page.
-//   - Rest-day badge slot (M10 Batch 4 — DEFERRED) — the BE doesn't expose
-//     per-day rest-day flags directly on the landing payload, and deriving
-//     them client-side requires re-implementing the two-day-rule from
-//     `habit-rules-final` over the heatmap window. Batch 4 keeps this slot
-//     INERT (renders nothing); the deferral is documented in
-//     `sdd/changes/daymark-profile-landing/applied/batch-4`. A future
-//     batch can either (a) ship a BE-side `recent_rest_days` field on
-//     ChallengeCardOut or (b) bite the client-side derivation cost.
+//   - Rest-day badge — surfaces when the BE-computed
+//     `recent_rest_days` list on `ChallengeCardOut` is non-empty AND
+//     the challenge is `active`. The badge says "Rest day" (singular)
+//     and uses a muted / non-error color because it is a POSITIVE
+//     signal: the streak survived a slip thanks to the two-day rule.
+//     V1 deliberately hides count and dates — the chip is an
+//     indicator, not a slip log. See engram topic
+//     `sdd/followups/landing-rest-day-chip`.
 //
 // Sparkline (Batch 4): tiny Recharts line chart of the challenge's per-day
 // percent within `[start_date, min(today, end_date)]`. The series is
@@ -176,10 +176,26 @@ export function LandingChallengeCard({ challenge, heatmap }: Props) {
               </Badge>
             ) : null}
             {/*
-              Rest-day badge slot — DEFERRED in Batch 4. See header comment
-              for rationale. Batch 4 keeps this inert; the slot reserves
-              the layout for a future batch.
+              Rest-day badge — POSITIVE signal that the streak survived
+              a slip via the two-day rule. Only renders for active
+              challenges with at least one BE-reported forgiven gap.
+              V1 hides count + dates intentionally; see header comment.
+              The `outline` Badge variant gives a subtle bordered look
+              (no background fill) to contrast with the filled
+              `secondary` streak chip without competing with the status
+              badge in the header. `aria-label="Rest day"` is the
+              accessible name used by the test selector
+              `queryByLabelText(/rest day/i)`.
             */}
+            {isActive && challenge.recent_rest_days.length > 0 ? (
+              <Badge
+                variant="outline"
+                aria-label="Rest day"
+                className="text-muted-foreground"
+              >
+                Rest day
+              </Badge>
+            ) : null}
           </div>
         </div>
 

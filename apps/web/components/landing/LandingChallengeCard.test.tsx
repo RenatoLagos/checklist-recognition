@@ -9,8 +9,13 @@
 //   5. Sparkline mounts when heatmap is provided AND any cells fall in the
 //      challenge's window.
 //   6. Sparkline does NOT mount when no heatmap is passed.
-//   7. Rest-day badge slot is INERT in Batch 4 — no accessible name like
-//      /rest day/i should be on the page (deferral guardrail).
+//   7. Rest-day badge renders when active AND `recent_rest_days` is non-empty
+//      (positive signal, post-M10 follow-up — see engram topic
+//      `sdd/followups/landing-rest-day-chip`).
+//   8. Rest-day badge hidden when `recent_rest_days` is empty.
+//   9. Rest-day badge hidden for terminal statuses even if `recent_rest_days`
+//      is somehow non-empty (defensive — the BE should always serialize []
+//      for terminals, but the FE must not surface the chip if it doesn't).
 //
 // Why we mock 'recharts': the lib renders into a `ResponsiveContainer`
 // that measures DOM sizes via ResizeObserver / getBoundingClientRect.
@@ -43,6 +48,7 @@ const ACTIVE_CHALLENGE: ChallengeCardData = {
   start_date: '2026-04-01',
   end_date: null,
   total_days: 30,
+  recent_rest_days: [],
 };
 
 describe('LandingChallengeCard', () => {
@@ -111,12 +117,43 @@ describe('LandingChallengeCard', () => {
     expect(screen.queryByTestId('challenge-sparkline')).not.toBeInTheDocument();
   });
 
-  it('keeps the rest-day badge slot inert (Batch 4 deferral)', () => {
-    // No element with an accessible name matching /rest day/i should exist.
-    // This is a guardrail: if a future patch fabricates a rest-day pill
-    // without going through the deferred-batch decision, this test fails.
+  it('renders the rest-day badge when active and recent_rest_days is non-empty', () => {
+    // Post-M10 follow-up: the badge surfaces a single forgiven slip
+    // as a positive UX signal ("your streak survived"). V1 hides the
+    // count and dates — the chip is an indicator, not a slip log.
+    renderWithProviders(
+      <LandingChallengeCard
+        challenge={{
+          ...ACTIVE_CHALLENGE,
+          recent_rest_days: ['2026-04-10'],
+        }}
+      />,
+    );
+    const badge = screen.getByLabelText(/rest day/i);
+    expect(badge).toBeInTheDocument();
+    expect(badge).toHaveTextContent(/rest day/i);
+  });
+
+  it('hides the rest-day badge when recent_rest_days is empty', () => {
     renderWithProviders(<LandingChallengeCard challenge={ACTIVE_CHALLENGE} />);
     expect(screen.queryByLabelText(/rest day/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/rest day/i)).not.toBeInTheDocument();
+  });
+
+  it('hides the rest-day badge for terminal statuses even if list is non-empty', () => {
+    // Defensive: the BE should always serialize [] for terminal
+    // statuses (locked rule), but the FE must not surface the chip
+    // even if a buggy response sneaks past — terminal challenges
+    // have no "active" rest days by definition.
+    renderWithProviders(
+      <LandingChallengeCard
+        challenge={{
+          ...ACTIVE_CHALLENGE,
+          status: 'completed',
+          end_date: '2026-04-30',
+          recent_rest_days: ['2026-04-10', '2026-04-15'],
+        }}
+      />,
+    );
+    expect(screen.queryByLabelText(/rest day/i)).not.toBeInTheDocument();
   });
 });

@@ -37,6 +37,7 @@ from daymark_api.services.landing import (
     STREAK_THRESHOLD_PERCENT,
     DayPercents,
     _current_streak,
+    _recent_rest_days,
 )
 
 
@@ -569,6 +570,288 @@ def test_backdated_scan_repairs_streak() -> None:
     assert post_streak > pre_streak, (
         f"Backdated scan must INCREASE the streak (pre={pre_streak}, "
         f"post={post_streak}); got a non-positive delta."
+    )
+
+
+# ---------------------------------------------------------------------------
+# 4.x — Recent rest days (post-M10 follow-up: rest-day chip)
+# ---------------------------------------------------------------------------
+#
+# Companion helper to :func:`_current_streak`. Surfaces the dates of the
+# skipped / below-threshold days the two-day rule forgave inside the active
+# streak window. The FE renders a "Rest day" badge when the list is non-empty
+# and the challenge is active. See engram topic
+# ``sdd/followups/landing-rest-day-chip``.
+
+
+def test_recent_rest_days_terminal_completed_returns_empty() -> None:
+    """Terminal status (``completed``) → ``[]`` regardless of history.
+
+    Symmetric to ``_current_streak``'s terminal-freeze: a finished
+    challenge has no "active" rest days because there's no streak
+    in progress. ``best_streak_ever`` (a separate metric) DOES count
+    terminal history; the rest-day chip does NOT.
+    """
+
+    percents, start_date = _build_percents(pattern="G G G _ G G")
+
+    rest_days = _recent_rest_days(
+        day_percents=percents,
+        today=_ANCHOR_TODAY,
+        start_date=start_date,
+        status="completed",
+    )
+
+    assert rest_days == [], (
+        f"Expected [] for status='completed' (terminal); got {rest_days}."
+    )
+
+
+def test_recent_rest_days_terminal_abandoned_returns_empty() -> None:
+    """Terminal status (``abandoned``) → ``[]``.
+
+    Both terminal legs short-circuit. A future regex that catches
+    only ``completed`` would slip past code review without this twin.
+    """
+
+    percents, start_date = _build_percents(pattern="G G G _ G G")
+
+    rest_days = _recent_rest_days(
+        day_percents=percents,
+        today=_ANCHOR_TODAY,
+        start_date=start_date,
+        status="abandoned",
+    )
+
+    assert rest_days == [], (
+        f"Expected [] for status='abandoned'; got {rest_days}."
+    )
+
+
+def test_recent_rest_days_no_good_days_returns_empty() -> None:
+    """No good day reached during the walk → ``[]``.
+
+    The walk visits every day, none anchor a chain (all skipped /
+    below-threshold), so no day qualifies as a forgiven rest day.
+    Pre-anchor non-good days are the trailing edge of a never-started
+    streak, not a slip mid-streak.
+    """
+
+    # 7-day window, all skipped.
+    start_date = _ANCHOR_TODAY - timedelta(days=6)
+
+    rest_days = _recent_rest_days(
+        day_percents={},
+        today=_ANCHOR_TODAY,
+        start_date=start_date,
+        status="active",
+    )
+
+    assert rest_days == [], (
+        f"Expected [] for an all-skipped window; got {rest_days}."
+    )
+
+
+def test_recent_rest_days_perfect_chain_no_gaps_returns_empty() -> None:
+    """``G G G`` (no gaps) → ``[]``.
+
+    A chain with zero forgiven days has zero rest days to surface.
+    The FE hides the badge in this case.
+    """
+
+    percents, start_date = _build_percents(pattern="G G G")
+
+    rest_days = _recent_rest_days(
+        day_percents=percents,
+        today=_ANCHOR_TODAY,
+        start_date=start_date,
+        status="active",
+    )
+
+    assert rest_days == [], (
+        f"Expected [] for a perfect 'G G G' chain; got {rest_days}."
+    )
+
+
+def test_recent_rest_days_one_forgiven_gap_returns_that_date() -> None:
+    """``G G G _ G G`` → list with the single forgiven gap's date.
+
+    Locked example from the rest-day chip spec. Pattern reads
+    oldest→newest; the rightmost char is today. The ``_`` at index
+    3 (zero-indexed from oldest) lands at offset 2 from today
+    because ``offset = (n - 1) - index`` (n=6 here):
+
+        index (oldest→newest):  0 1 2 3 4 5
+        chars:                  G G G _ G G
+        offset from today:      5 4 3 2 1 0
+
+    The walk anchors at offset 0 (today=G), keeps anchoring
+    through offset 1 (G), and at offset 2 hits ``_`` with
+    ``gap_run=1`` and ``anchored=True`` → records that date. Offsets
+    3-5 are good days; the walk continues to start_date without
+    breaking.
+
+    The recorded date is ``today - 2 days``.
+    """
+
+    percents, start_date = _build_percents(pattern="G G G _ G G")
+
+    rest_days = _recent_rest_days(
+        day_percents=percents,
+        today=_ANCHOR_TODAY,
+        start_date=start_date,
+        status="active",
+    )
+
+    expected = [_ANCHOR_TODAY - timedelta(days=2)]
+    assert rest_days == expected, (
+        f"Expected {expected} (the one forgiven gap at offset 2 = "
+        f"today − 2); got {rest_days}."
+    )
+
+
+def test_recent_rest_days_two_consecutive_break_returns_empty() -> None:
+    """``G G G _ _ G`` → ``[]`` (the two-gap break short-circuits the walk).
+
+    Locked example: two consecutive skipped days break the streak
+    BEFORE the older 3 G's are reachable. The first gap (offset 1)
+    is speculatively recorded when ``gap_run`` was still 1; the
+    walk's break logic pops it back off because, in hindsight, it
+    was the start of the now-detected break — not a forgiven slip.
+
+    Result: zero rest days, matching the streak (which is 1, just
+    today's G).
+    """
+
+    percents, start_date = _build_percents(pattern="G G G _ _ G")
+
+    rest_days = _recent_rest_days(
+        day_percents=percents,
+        today=_ANCHOR_TODAY,
+        start_date=start_date,
+        status="active",
+    )
+
+    assert rest_days == [], (
+        f"Expected [] for 'G G G _ _ G' (two consecutive gaps "
+        f"break the chain — the first gap is NOT a forgiven rest "
+        f"day); got {rest_days}."
+    )
+
+
+def test_recent_rest_days_below_threshold_counts_as_rest_day() -> None:
+    """A below-threshold day inside the active streak is a forgiven rest day.
+
+    Below-threshold (``B``) is treated identically to ``_`` for
+    streak purposes — both bump the gap counter without anchoring.
+    The rest-day chip surfaces both kinds of slip uniformly.
+
+    Pattern: ``G B G`` (today=G, yesterday=B, day-before=G):
+
+        offsets:  2 1 0
+        chars:    G B G
+
+    Walk: offset 0=G(anchor), offset 1=B(gap=1, anchored, append d1),
+    offset 2=G(gap=0). End. rest=[d1]. Streak via _current_streak
+    would also be 3 (forgiven gap inside the chain).
+    """
+
+    percents, start_date = _build_percents(pattern="G B G")
+
+    rest_days = _recent_rest_days(
+        day_percents=percents,
+        today=_ANCHOR_TODAY,
+        start_date=start_date,
+        status="active",
+    )
+
+    expected = [_ANCHOR_TODAY - timedelta(days=1)]
+    assert rest_days == expected, (
+        f"Expected {expected} (below-threshold day forgiven inside "
+        f"the chain); got {rest_days}."
+    )
+
+
+def test_recent_rest_days_multiple_alternating_gaps_returns_all() -> None:
+    """Multiple non-consecutive forgiven gaps → all dates, sorted ascending.
+
+    Pattern ``G _ G _ G`` (today=G, alternating gaps):
+
+        offsets:  4 3 2 1 0
+        chars:    G _ G _ G
+
+    Walk: 0=G(anchor), 1=_(gap=1, anchored, append d1), 2=G(gap=0),
+    3=_(gap=1, anchored, append d3), 4=G(gap=0). End.
+    rest (insertion order)=[d1, d3]. After sort ascending=[d3, d1]
+    where d3 = today-3 (older) and d1 = today-1 (newer).
+
+    Pins:
+    - the helper records every forgiven gap, not just the most recent;
+    - the result is sorted oldest→newest so the FE shows the timeline
+      naturally (the badge V1 ignores the dates, but a future iteration
+      may surface them).
+    """
+
+    percents, start_date = _build_percents(pattern="G _ G _ G")
+
+    rest_days = _recent_rest_days(
+        day_percents=percents,
+        today=_ANCHOR_TODAY,
+        start_date=start_date,
+        status="active",
+    )
+
+    expected = sorted(
+        [
+            _ANCHOR_TODAY - timedelta(days=1),
+            _ANCHOR_TODAY - timedelta(days=3),
+        ],
+    )
+    assert rest_days == expected, (
+        f"Expected {expected} (both forgiven gaps, sorted oldest→newest); "
+        f"got {rest_days}."
+    )
+
+
+def test_recent_rest_days_walk_stops_at_start_date() -> None:
+    """The walk does NOT reach into pre-challenge history.
+
+    Defensive against contamination from other challenges that share
+    a date range. Mirrors :func:`_current_streak`'s ``start_date``
+    bound — the rest-day list is bounded to ``[start_date, today]``.
+    """
+
+    # 3-day window with good days inside; data also exists for 2 days
+    # before start_date that are below-threshold (would-be rest days
+    # if the walk overshot).
+    start_date = _ANCHOR_TODAY - timedelta(days=2)
+    pre_history_day = _ANCHOR_TODAY - timedelta(days=4)
+    percents = {
+        # Inside window: today, -1, -2 all good.
+        _ANCHOR_TODAY: 100,
+        _ANCHOR_TODAY - timedelta(days=1): 100,
+        _ANCHOR_TODAY - timedelta(days=2): 100,
+        # Outside window: a "forgiven rest day" that the walk MUST
+        # NOT reach because it predates start_date.
+        pre_history_day: 30,  # below threshold
+    }
+
+    rest_days = _recent_rest_days(
+        day_percents=percents,
+        today=_ANCHOR_TODAY,
+        start_date=start_date,
+        status="active",
+    )
+
+    assert rest_days == [], (
+        f"Expected [] (no gaps inside the bounded window; the "
+        f"pre-history below-threshold day MUST NOT be surfaced); "
+        f"got {rest_days}."
+    )
+    # And specifically, the pre-history date must not appear.
+    assert pre_history_day not in rest_days, (
+        "Pre-history day leaked into rest_days — the start_date "
+        "bound is broken."
     )
 
 

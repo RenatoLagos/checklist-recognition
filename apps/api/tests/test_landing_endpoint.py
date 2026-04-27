@@ -357,15 +357,24 @@ async def test_landing_with_three_challenges_returns_ordered_cards(
     assert active_card["current_streak"] == 3
     # 3 good days / 3 elapsed days = 100% (per habit-rules-final formula).
     assert active_card["progress_percent"] == 100
+    # Active challenge with three perfect days has no forgiven gaps —
+    # the rest-day chip stays empty until a slip happens. Pins the
+    # post-M10 follow-up wire shape (see engram topic
+    # ``sdd/followups/landing-rest-day-chip``).
+    assert active_card["recent_rest_days"] == []
 
     # Terminal challenges always serialize current_streak=0.
     completed_card = cards[1]
     assert completed_card["name"] == "completed-old"
     assert completed_card["current_streak"] == 0
+    # Terminal statuses ALWAYS serialize an empty rest-day list — the
+    # FE never shows the chip for completed / abandoned challenges.
+    assert completed_card["recent_rest_days"] == []
 
     abandoned_card = cards[2]
     assert abandoned_card["name"] == "abandoned-with-history"
     assert abandoned_card["current_streak"] == 0
+    assert abandoned_card["recent_rest_days"] == []
 
     # ---- Heatmap reflects the seeded scans. ------------------------------
     heatmap = body["heatmap"]
@@ -758,6 +767,97 @@ async def test_landing_omits_days_with_no_scan_in_heatmap(
 # ---------------------------------------------------------------------------
 # Cross-user guardrail
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_landing_active_challenge_with_forgiven_gap_surfaces_rest_day(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    make_template: Any,
+    make_template_item: Any,
+    make_challenge: Any,
+    make_page_instance: Any,
+    make_item_result: Any,
+) -> None:
+    """An active challenge with a forgiven slip surfaces the rest-day date.
+
+    Post-M10 follow-up: ``ChallengeCardOut.recent_rest_days``
+    surfaces the dates of skipped / below-threshold days the
+    two-day rule forgave inside the active streak window.
+
+    Scenario: 5-day active challenge with a single skipped day at
+    offset 2 from today. Pattern (oldest→newest): ``G G _ G G``.
+    The single ``_`` is forgiven by the two-day rule; the streak
+    spans all 5 calendar days, and the forgiven day's date appears
+    in ``recent_rest_days``.
+
+    Pins:
+    - The field is populated for active challenges.
+    - The date is the ISO-8601 string of the forgiven day.
+    - Wire serialization round-trips through Pydantic correctly.
+    """
+
+    today = _today()
+
+    from sqlalchemy import select
+
+    from daymark_api.core.config import get_settings
+
+    settings = get_settings()
+    seeded_user = (
+        await db_session.execute(
+            select(User).where(User.email == settings.daymark_user_email),
+        )
+    ).scalar_one()
+
+    challenge = await make_challenge(
+        seeded_user,
+        name="rest-day-scenario",
+        total_days=30,
+        start_date=today - timedelta(days=4),
+        status="active",
+    )
+    template = await make_template(seeded_user, name="rest-day-tpl")
+
+    # Pattern G G _ G G (today=G, offset 2 = forgiven gap).
+    # Seed days at offsets 0, 1, 3, 4 (skip offset 2).
+    for offset in (4, 3, 1, 0):
+        await _seed_full_day(
+            db_session=db_session,
+            make_template=make_template,
+            make_template_item=make_template_item,
+            make_page_instance=make_page_instance,
+            make_item_result=make_item_result,
+            user=seeded_user,
+            challenge=challenge,
+            iso_date=today - timedelta(days=offset),
+            challenge_day=5 - offset,
+            template=template,
+            items_total=5,
+            items_checked=5,  # 100% — well above the 70 threshold
+        )
+    await db_session.flush()
+
+    response = await client.get("/api/v1/landing")
+    assert response.status_code == 200, response.text
+    body = response.json()
+
+    cards = body["challenges"]
+    assert len(cards) == 1
+    card = cards[0]
+
+    # Streak spans all 5 calendar days (the gap is forgiven).
+    assert card["current_streak"] == 5, (
+        f"Streak should span the forgiven gap; expected 5, got "
+        f"{card['current_streak']}."
+    )
+
+    # Rest-day list contains exactly the offset-2 date.
+    expected_rest_day = (today - timedelta(days=2)).isoformat()
+    assert card["recent_rest_days"] == [expected_rest_day], (
+        f"Expected recent_rest_days=[{expected_rest_day}] (the one "
+        f"forgiven gap); got {card['recent_rest_days']}."
+    )
 
 
 @pytest.mark.asyncio

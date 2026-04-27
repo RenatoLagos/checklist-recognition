@@ -143,6 +143,16 @@ class ChallengeCardOut(ReadModel):
         total_days: Target challenge length, echoed from the ORM.
             Used by the FE to render "Day N of total_days" on the
             card without a second round-trip.
+        recent_rest_days: Sorted ascending list of ISO-8601 dates of
+            the skipped / below-threshold days the **two-day rule**
+            forgave inside the active streak window. Empty for
+            terminal statuses (``completed`` / ``abandoned``) — those
+            challenges have no "active" rest days. Empty for active
+            challenges where the streak walk never anchored on a
+            good day. The FE renders a small "Rest day" badge when
+            the list is non-empty, signalling "your streak survived
+            a slip" — see ``sdd/followups/landing-rest-day-chip``.
+            Computed by :func:`~daymark_api.services.landing._recent_rest_days`.
     """
 
     id: UUID
@@ -153,6 +163,15 @@ class ChallengeCardOut(ReadModel):
     start_date: date
     end_date: date | None = None
     total_days: int = Field(..., gt=0)
+    recent_rest_days: list[date] = Field(
+        default_factory=list,
+        description=(
+            "ISO-8601 dates of skipped / below-threshold days forgiven by "
+            "the two-day rule inside the active streak window, sorted "
+            "ascending. Empty for terminal statuses or when the streak "
+            "walk never anchored on a good day."
+        ),
+    )
 
 
 class GlobalStatsOut(ReadModel):

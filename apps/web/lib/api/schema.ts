@@ -1085,6 +1085,52 @@ export interface paths {
         patch: operations["confirm_scan_api_v1_scans__scan_id__confirm_patch"];
         trace?: never;
     };
+    "/api/v1/landing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Aggregated payload for the user's home page
+         * @description Return the aggregated landing payload for the current user.
+         *
+         *     The handler delegates to
+         *     :func:`daymark_api.services.landing.build_landing_response`,
+         *     which:
+         *
+         *     1. Eager-loads the full challenge tree owned by ``current_user``.
+         *     2. Computes per-challenge ``current_streak`` (with the
+         *        ``habit-rules-final`` two-day rule and terminal-freeze).
+         *     3. Computes per-challenge decorative ``progress_percent``
+         *        (good days / elapsed days, per ``habit-rules-final``).
+         *     4. Aggregates the cross-challenge calendar heatmap (micro-average
+         *        per day, days with no scan omitted).
+         *     5. Computes the four ``GlobalStatsOut`` numbers, including
+         *        ``best_streak_ever`` across abandoned challenges per the
+         *        locked rule.
+         *     6. Sorts the per-challenge cards (active by streak desc →
+         *        completed by end_date desc → abandoned by end_date desc).
+         *
+         *     Parameters:
+         *         window_days: How many calendar days to include in the heatmap.
+         *             Default: 365. Clamped at the FastAPI parameter layer.
+         *         current_user: Auth-resolved :class:`User` (FastAPI dep).
+         *         session: Request-scoped :class:`AsyncSession` (FastAPI dep).
+         *
+         *     Returns:
+         *         A :class:`LandingResponse` ready to ship.
+         */
+        get: operations["get_landing_api_v1_landing_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1096,6 +1142,79 @@ export interface components {
              * Format: binary
              */
             image: string;
+        };
+        /**
+         * ChallengeCardOut
+         * @description Per-challenge card on the landing payload.
+         *
+         *     The shape the FE expects per :doc:`design`. Three decorative
+         *     metrics live here:
+         *
+         *     * ``progress_percent`` — DECORATIVE percentage of "good days" (per-
+         *       day percent ≥ 70) out of total elapsed days from ``start_date``
+         *       to ``min(today, end_date)``. Locked by ``habit-rules-final``
+         *       §"Progress percentage". For ``completed`` challenges the
+         *       denominator caps at ``end_date`` (frozen view); for ``abandoned``
+         *       ones it likewise caps at the day the challenge was abandoned —
+         *       both align with the binary core (rest days do not pad the
+         *       denominator).
+         *     * ``current_streak`` — consecutive good days going backward from
+         *       today, with the two-day rule from ``habit-rules-final``
+         *       §"Streak rule". Always ``0`` for terminal statuses (``completed``
+         *       / ``abandoned``).
+         *     * ``date_range`` is split into two columns at the wire so the FE
+         *       can format them with locale-aware date helpers — collapsing the
+         *       pair into a single string would force the API to commit to a
+         *       locale.
+         *
+         *     Attributes:
+         *         id: UUIDv7 of the challenge.
+         *         name: Short label (e.g. "Agua 30 días").
+         *         status: One of ``active`` / ``completed`` / ``abandoned``.
+         *             Reused literal from :mod:`schemas.common` so the closed
+         *             set stays consistent across the API.
+         *         progress_percent: 0–100 inclusive integer. DECORATIVE — the
+         *             binary streak rule is the source of truth for "is the
+         *             user on track?", this number is for the dashboard band.
+         *             ``ge=0, le=100`` is enforced at the wire boundary so a
+         *             future bug in the aggregation service surfaces as a 500
+         *             via Pydantic instead of a silently negative percent.
+         *         current_streak: Consecutive good days. ``ge=0``. Always
+         *             ``0`` for ``completed`` / ``abandoned`` per the locked
+         *             rule.
+         *         start_date: ISO-8601 day the challenge began.
+         *         end_date: ISO-8601 day the challenge ended; ``None`` while
+         *             ``status == "active"`` (the column is NULL on the DB).
+         *         total_days: Target challenge length, echoed from the ORM.
+         *             Used by the FE to render "Day N of total_days" on the
+         *             card without a second round-trip.
+         */
+        ChallengeCardOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "completed" | "abandoned";
+            /** Progress Percent */
+            progress_percent: number;
+            /** Current Streak */
+            current_streak: number;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /** End Date */
+            end_date?: string | null;
+            /** Total Days */
+            total_days: number;
         };
         /**
          * ChallengeCreate
@@ -1239,10 +1358,75 @@ export interface components {
             /** Status */
             status?: ("active" | "completed" | "abandoned") | null;
         };
+        /**
+         * GlobalStatsOut
+         * @description Header-band aggregate counts on the landing payload.
+         *
+         *     Four numbers the header strip renders. Each is computed across
+         *     every challenge the user owns (the user-scoping JOIN from
+         *     :func:`~daymark_api.core.repo.user_scoped_select` already filters
+         *     foreign rows out at the query layer).
+         *
+         *     Attributes:
+         *         total_challenges: Count of :class:`Challenge` rows owned by
+         *             the user, regardless of status. ``ge=0`` because a
+         *             negative count is always a bug.
+         *         completed_count: Count where ``status == "completed"``.
+         *         in_progress_count: Count where ``status == "active"``. Named
+         *             ``in_progress`` (not ``active_count``) because the FE
+         *             label says "in progress" — keeps the wire contract
+         *             aligned with the rendered copy.
+         *         best_streak_ever: Historical maximum of any challenge's
+         *             current-streak, including ``abandoned`` ones (locked by
+         *             ``habit-rules-final`` §"Best streak ever"). The
+         *             aggregation walks every challenge end-to-end, computing
+         *             the longest run of good days seen anywhere in the user's
+         *             history.
+         */
+        GlobalStatsOut: {
+            /** Total Challenges */
+            total_challenges: number;
+            /** Completed Count */
+            completed_count: number;
+            /** In Progress Count */
+            in_progress_count: number;
+            /** Best Streak Ever */
+            best_streak_ever: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * HeatmapCellOut
+         * @description One cell of the calendar heatmap on the landing payload.
+         *
+         *     Cells are emitted **only** for effective days (a day with at
+         *     least one scan). Days with no scans are omitted from the list —
+         *     the FE renders the gap as the empty / grey state. Backdated
+         *     scans surface as cells dated to the page's ``iso_date``, not
+         *     the scan's ``created_at`` — the heatmap measures "did the user
+         *     fill in this day?", not "did the user upload anything today?".
+         *
+         *     Attributes:
+         *         date: ISO-8601 day this cell represents. Bounded to today
+         *             (UTC server time) at the aggregation layer — pages with
+         *             ``iso_date > today`` are clipped out, future days never
+         *             appear on the heatmap.
+         *         percent: 0–100 inclusive. Drives the cell's color
+         *             intensity. Computed as ``checked_count / total_count``
+         *             where the totals come from the :class:`TemplateItem`
+         *             rows that the page's template references.
+         */
+        HeatmapCellOut: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Percent */
+            percent: number;
         };
         /**
          * ItemResultRead
@@ -1317,6 +1501,46 @@ export interface components {
         ItemResultUpsertRequest: {
             /** Value Bool */
             value_bool: boolean;
+        };
+        /**
+         * LandingResponse
+         * @description Top-level envelope for ``GET /api/v1/landing``.
+         *
+         *     One round-trip, one shape. The four nested objects are computed
+         *     by :func:`~daymark_api.services.landing.build_landing_payload`
+         *     in a single bounded query plan (eager-loaded ORM walk per
+         *     :doc:`design`).
+         *
+         *     The ``challenges`` list ORDER is locked by the spec/design:
+         *
+         *     1. ``active`` challenges first, sorted by ``current_streak``
+         *        descending (ties broken by ``start_date`` descending so the
+         *        newest active challenge comes first).
+         *     2. ``completed`` challenges next, sorted by ``end_date``
+         *        descending (most recently finished first).
+         *     3. ``abandoned`` challenges last, sorted by ``end_date``
+         *        descending (most recently abandoned first).
+         *
+         *     A challenge with no ``end_date`` cannot be terminal (the FSM
+         *     pins ``end_date`` at status transition); the sort never sees a
+         *     NULL on the terminal legs.
+         *
+         *     Attributes:
+         *         profile: Profile-display block (avatar / display_name /
+         *             bio).
+         *         global_stats: Four-number header band aggregates.
+         *         challenges: Ordered list of per-challenge cards.
+         *         heatmap: Dense list of effective-day cells (one per day with
+         *             at least one scan, sorted by date ascending so the FE
+         *             can build the month grid in O(n) without a re-sort).
+         */
+        LandingResponse: {
+            profile: components["schemas"]["ProfileOut"];
+            global_stats: components["schemas"]["GlobalStatsOut"];
+            /** Challenges */
+            challenges: components["schemas"]["ChallengeCardOut"][];
+            /** Heatmap */
+            heatmap: components["schemas"]["HeatmapCellOut"][];
         };
         /**
          * MeResponse
@@ -1503,6 +1727,38 @@ export interface components {
         PageRenderRequest: {
             /** Pdf Variant */
             pdf_variant?: ("default" | "corporate" | "elegant") | null;
+        };
+        /**
+         * ProfileOut
+         * @description Profile-display block on the landing payload.
+         *
+         *     Mirrors the three render-only columns on :class:`User`:
+         *     ``display_name`` (initial schema), ``avatar_url`` and ``bio``
+         *     (added by migration 0008). The single-user stub seed does not
+         *     populate ``avatar_url`` or ``bio`` — both are NULLABLE at the DB
+         *     level and serialize as ``null`` until a future edit endpoint ships.
+         *
+         *     ``email`` is intentionally **not** on the wire. v1 is single-user
+         *     and the email lives in :class:`Settings` (``DAYMARK_USER_EMAIL``);
+         *     the landing payload is the user's home page, not an account
+         *     settings page, so leaking it here would be a privacy regression
+         *     with zero UI payoff.
+         *
+         *     Attributes:
+         *         display_name: Human-friendly name rendered as the page H1.
+         *         avatar_url: Optional URL or local path to a profile image. The
+         *             UI falls back to a placeholder when ``None``. Capped at
+         *             1024 chars to match the DB column.
+         *         bio: Optional free-form short description rendered under the
+         *             name. ``None`` for fresh accounts (the seed leaves it NULL).
+         */
+        ProfileOut: {
+            /** Display Name */
+            display_name: string;
+            /** Avatar Url */
+            avatar_url?: string | null;
+            /** Bio */
+            bio?: string | null;
         };
         /**
          * ScanConfirmItem
@@ -2813,6 +3069,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScanReadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_landing_api_v1_landing_get: {
+        parameters: {
+            query?: {
+                /** @description Number of calendar days included in the heatmap. Defaults to 365; clamped to [7, 730]. */
+                window_days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LandingResponse"];
                 };
             };
             /** @description Validation Error */

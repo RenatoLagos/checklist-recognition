@@ -5,7 +5,7 @@ align Alembic's bookkeeping, then runs ``upgrade head`` and asserts
 every blueprint table is present. The test passes if:
 
 * the schema drop + stamp completes without raising,
-* the subsequent ``upgrade head`` walks every revision (0001 → 0006)
+* the subsequent ``upgrade head`` walks every revision (0001 → head)
   cleanly against an empty DB, and
 * all eight tables the blueprint promises (``users``, ``templates``,
   ``template_items``, ``page_instances``, ``scans``, ``item_results``,
@@ -112,7 +112,7 @@ async def test_migration_round_trip_recreates_all_tables(
     To exercise the 0005 → base reversibility we first DROP the live
     schema directly and ``stamp base`` so Alembic's bookkeeping agrees
     the chain is empty; the subsequent ``upgrade head`` then walks
-    every revision (0001 → 0006) end-to-end, which is the spirit of
+    every revision (0001 → head) end-to-end, which is the spirit of
     the round-trip test (that every up step has a working inverse for
     SOME path back to base, not necessarily through 0006).
     """

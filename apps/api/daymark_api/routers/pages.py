@@ -116,6 +116,7 @@ from daymark_api.core.auth import get_current_user
 from daymark_api.core.db import get_session
 from daymark_api.core.errors import ConflictError, DomainError, NotFoundError
 from daymark_api.core.repo import page_scoped_select, user_scoped_select
+from daymark_api.date_format import format_page_date_title
 from daymark_api.models.challenge import Challenge
 from daymark_api.models.item_result import ItemResult
 from daymark_api.models.page_instance import PageInstance
@@ -750,7 +751,7 @@ async def render_page(
             challenge_day=page.challenge_day,
             challenge_total=page.challenge_total,
             iso_date=page.iso_date,
-            display_date=page.display_date,
+            display_date=format_page_date_title(page.iso_date),
             qr_data_uri=data_uri,
         )
     except Exception as exc:  # noqa: BLE001 — renderer exposes no typed base
@@ -1180,7 +1181,7 @@ async def download_challenge_pdf_bundle(
                 challenge_day=page.challenge_day,
                 challenge_total=page.challenge_total,
                 iso_date=page.iso_date,
-                display_date=page.display_date,
+                display_date=format_page_date_title(page.iso_date),
                 qr_data_uri=data_uri,
             )
             html = render_html(context, variant=chosen_variant)

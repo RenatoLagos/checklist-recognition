@@ -3,9 +3,9 @@
 // `formatPageDateTitle` produces the human-readable title shown on every
 // page card and the page detail header. The format is locked at:
 //
-//     "Friday 1 may 2026"
+//     "Friday 1 May 2026"
 //
-// (weekday in English, day-numeric without leading zero, month-abbr LOWERCASE,
+// (weekday in English, day-numeric without leading zero, month-abbr CAPITALIZED,
 // year-numeric, single space separators, NO comma after the weekday).
 //
 // Why a per-call formatter and not a module-level singleton:
@@ -22,7 +22,7 @@
 
 /**
  * Format an ISO date string ("YYYY-MM-DD") as
- * `"<Weekday> <day> <mon> <year>"`, e.g. `"Friday 1 may 2026"`.
+ * `"<Weekday> <day> <Month> <year>"`, e.g. `"Friday 1 May 2026"`.
  *
  * Returns the input verbatim when the input is not a valid YYYY-MM-DD
  * date. The formatter is forced to `en-GB` regardless of the host
@@ -40,7 +40,7 @@ export function formatPageDateTitle(isoDate: string): string {
   const fmt = new Intl.DateTimeFormat('en-GB', {
     weekday: 'long',
     day: 'numeric',
-    month: 'short',
+    month: 'long',
     year: 'numeric',
     timeZone: 'UTC',
   });
@@ -52,7 +52,7 @@ export function formatPageDateTitle(isoDate: string): string {
 
   const weekday = part('weekday');
   const day = part('day');
-  const month = part('month').toLowerCase();
+  const month = part('month');
   const year = part('year');
   return `${weekday} ${day} ${month} ${year}`;
 }

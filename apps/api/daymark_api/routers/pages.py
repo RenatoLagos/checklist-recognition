@@ -81,6 +81,7 @@ Invariants every handler enforces:
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import os
@@ -969,6 +970,53 @@ async def download_page_pdf(
 _FILENAME_FALLBACK = "challenge"
 
 
+def _render_page_pdf_sync(
+    page: PageInstance,
+    template: Template,
+    chosen_variant: PdfVariant,
+) -> bytes:
+    """Render one PageInstance to PDF bytes synchronously.
+
+    Pure helper — does NOT touch the DB or the event loop. Designed to
+    run inside ``asyncio.to_thread(...)`` so the FastAPI event loop
+    stays responsive while WeasyPrint chews through the page.
+
+    Mirrors the inline render block from ``POST /pages/{id}/render``:
+    weekday-mask filter on items, QR build, build_context →
+    render_html → html_to_pdf_bytes. NEVER mutates ``page`` or
+    ``template`` and never persists ``pdf_file_path`` / ``rendered_at``
+    — the bundle is ephemeral by spec, the user's chosen variant
+    overrides the stored one without modifying anything.
+    """
+
+    weekday_bit = 1 << page.iso_date.weekday()
+    render_items = [
+        RenderItem(label=item.label, position_index=item.position_index)
+        for item in template.items
+        if item.is_active and (item.weekdays_mask & weekday_bit) != 0
+    ]
+    qr_payload = build_qr_payload(
+        page_id=page.id,
+        challenge_day=page.challenge_day,
+    )
+    qr_png = encode_qr_png(qr_payload)
+    data_uri = qr_data_uri(qr_png)
+    context = build_context(
+        template_title=template.title,
+        template_subtitle=template.subtitle,
+        template_language=template.language,
+        paper_size=template.paper_size,
+        items=render_items,
+        challenge_day=page.challenge_day,
+        challenge_total=page.challenge_total,
+        iso_date=page.iso_date,
+        display_date=format_page_date_title(page.iso_date),
+        qr_data_uri=data_uri,
+    )
+    html = render_html(context, variant=chosen_variant)
+    return html_to_pdf_bytes(html, template.paper_size)
+
+
 def _slugify_for_filename(name: str) -> str:
     """Return ``name`` reduced to a header-safe filename slug.
 
@@ -1136,14 +1184,11 @@ async def download_challenge_pdf_bundle(
     # also runtime-validates against PDF_VARIANTS (defense in depth).
     chosen_variant = cast(PdfVariant, pdf_variant)
 
+    # Defensive 404: every page must point at a template the user owns.
+    # Validate up-front so a missing template does NOT cancel a bunch
+    # of in-flight renders later.
     for page in pages:
-        template = templates_by_id.get(page.template_id)
-        if template is None:
-            # Defensive — every page row has a non-null FK to a template
-            # the user owns, so this branch is unreachable in practice.
-            # Treat it as a missing template (404 surface) rather than a
-            # 500 because it's still a "you can't see this resource"
-            # condition.
+        if templates_by_id.get(page.template_id) is None:
             logger.warning(
                 "Bundle skipped: template %s missing for page %s in "
                 "challenge %s",
@@ -1153,47 +1198,36 @@ async def download_challenge_pdf_bundle(
             )
             raise NotFoundError("Template not found")
 
-        # Mirror the single-page render endpoint:
-        #   - per-item weekday filter via the bitmask convention,
-        #   - QR payload + PNG + data URI orchestration,
-        # so the bundle's pages are byte-identical to what
-        # ``POST /pages/{id}/render`` would produce with this variant.
-        weekday_bit = 1 << page.iso_date.weekday()
-        render_items = [
-            RenderItem(label=item.label, position_index=item.position_index)
-            for item in template.items
-            if item.is_active and (item.weekdays_mask & weekday_bit) != 0
-        ]
-        qr_payload = build_qr_payload(
-            page_id=page.id,
-            challenge_day=page.challenge_day,
-        )
-        qr_png = encode_qr_png(qr_payload)
-        data_uri = qr_data_uri(qr_png)
-
+    # Render every page off the event loop, ONE AT A TIME.
+    #
+    # WeasyPrint is sync + CPU-bound. Calling it directly from an
+    # ``async`` handler blocks the event loop for the WHOLE bundle
+    # (~25s for 120 pages); uvicorn's keep-alive ping misses, the
+    # Next.js rewrite in front of the api sees an ECONNRESET, and
+    # the user gets a 500 toast. Wrapping each render in
+    # ``asyncio.to_thread`` releases the loop in between pages so
+    # the keep-alive pings keep flowing.
+    #
+    # Why serial and NOT ``asyncio.gather`` of multiple to_threads:
+    # WeasyPrint + cairo + the Python GIL contend hard under
+    # parallel renders — empirically a 4-way parallel bundle was
+    # ~2x SLOWER than serial on the dev box (lock thrash > extra
+    # cores). For a CPU-bound sync C-extension chain the
+    # straightforward serial loop is the right answer.
+    for page in pages:
         try:
-            context = build_context(
-                template_title=template.title,
-                template_subtitle=template.subtitle,
-                template_language=template.language,
-                paper_size=template.paper_size,
-                items=render_items,
-                challenge_day=page.challenge_day,
-                challenge_total=page.challenge_total,
-                iso_date=page.iso_date,
-                display_date=format_page_date_title(page.iso_date),
-                qr_data_uri=data_uri,
+            pdf_bytes = await asyncio.to_thread(
+                _render_page_pdf_sync,
+                page,
+                templates_by_id[page.template_id],
+                chosen_variant,
             )
-            html = render_html(context, variant=chosen_variant)
-            pdf_bytes = html_to_pdf_bytes(html, template.paper_size)
         except Exception as exc:  # noqa: BLE001 — renderer has no typed base
             logger.exception(
                 "PDF bundle render failed for challenge_id=%s page_id=%s",
                 challenge_id,
                 page.id,
             )
-            # Drop everything we held onto so the writer doesn't try to
-            # serialize a half-built bundle.
             for stream in leg_streams:
                 stream.close()
             raise RenderError() from exc

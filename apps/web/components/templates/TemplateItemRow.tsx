@@ -17,11 +17,11 @@
 //
 // Checkbox-only invariant (ADR-039): the row no longer exposes a `type`
 // selector. Every item is implicitly a checkbox; the row only edits the
-// label, description, and is_required flag.
+// label, weekdays_mask, and is_required flag.
 //
 // Layout:
 //   - Left column: drag-handle-style up/down buttons (no dnd-kit dep).
-//   - Middle column: label + description + is_required.
+//   - Middle column: label + weekdays + is_required.
 //   - Right column: Save + Delete buttons (Delete is the destructive action,
 //     gated by a Dialog confirm because AlertDialog is not installed per
 //     ADR-017).
@@ -52,7 +52,6 @@ import {
   FormMessage,
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
 import type { TemplateItemRead } from '@/lib/api/hooks/useTemplateItems';
 import {
   useDeleteTemplateItem,
@@ -96,7 +95,6 @@ export function TemplateItemRow({
     resolver: zodResolver(templateItemUpdateSchema),
     defaultValues: {
       label: item.label,
-      description: item.description ?? '',
       is_required: item.is_required,
       // Server returns the current mask on TemplateItemRead; legacy
       // rows arrive as 127 (all days) via the column-level default.
@@ -107,10 +105,6 @@ export function TemplateItemRow({
   const onSubmit: SubmitHandler<TemplateItemUpdateInput> = async (values) => {
     const body: TemplateItemUpdateBody = {
       label: values.label,
-      description:
-        values.description && values.description.length > 0
-          ? values.description
-          : null,
       is_required: values.is_required ?? false,
       // The bitmask is always sent. Sending `127` for an unchanged
       // legacy row is a no-op on the server (matches the column
@@ -184,24 +178,6 @@ export function TemplateItemRow({
                     <FormLabel>Label</FormLabel>
                     <FormControl>
                       <Input {...field} value={field.value ?? ''} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name="description"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Description (optional)</FormLabel>
-                    <FormControl>
-                      <Textarea
-                        rows={2}
-                        {...field}
-                        value={field.value ?? ''}
-                      />
                     </FormControl>
                     <FormMessage />
                   </FormItem>

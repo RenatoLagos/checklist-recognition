@@ -82,7 +82,6 @@ export function TemplateItemsList({ templateId, items }: Props) {
     resolver: zodResolver(templateItemCreateSchema),
     defaultValues: {
       label: '',
-      description: '',
       is_required: false,
       // Start with every weekday on — same as the server's
       // column-level default. The user toggles bits off to skip days.
@@ -104,10 +103,6 @@ export function TemplateItemsList({ templateId, items }: Props) {
   const onAdd: SubmitHandler<TemplateItemCreateInput> = async (values) => {
     const body: TemplateItemCreateBody = {
       label: values.label,
-      description:
-        values.description && values.description.length > 0
-          ? values.description
-          : null,
       is_required: values.is_required ?? false,
       // Always send the chosen mask. ``WEEKDAYS_MASK_ALL`` (127) is
       // the same value the server's column default applies, so a
@@ -119,7 +114,6 @@ export function TemplateItemsList({ templateId, items }: Props) {
       await create.mutateAsync(body);
       addForm.reset({
         label: '',
-        description: '',
         is_required: false,
         weekdays_mask: WEEKDAYS_MASK_ALL,
       });

@@ -49,6 +49,7 @@ import { useScan } from '@/lib/api/hooks/useScans';
 import { useConfirmScan } from '@/lib/api/hooks/useScanMutations';
 import { ApiError, useTemplate } from '@/lib/api/hooks/useTemplate';
 import { usePage } from '@/lib/api/hooks/usePages';
+import { itemRendersOnIsoDate } from '@/lib/weekdays';
 
 type WizardStep =
   | { kind: 'idle' }
@@ -235,10 +236,15 @@ export default function ScanWizardPage() {
         </Card>
       ) : null}
 
-      {step.kind === 'reviewing' && scanQuery.data && templateQuery.data ? (
+      {step.kind === 'reviewing' &&
+      scanQuery.data &&
+      templateQuery.data &&
+      pageQuery.data ? (
         <ScanReview
           scan={scanQuery.data}
-          templateItems={templateQuery.data.items ?? []}
+          templateItems={(templateQuery.data.items ?? []).filter((i) =>
+            itemRendersOnIsoDate(i, pageQuery.data.iso_date),
+          )}
           isSubmitting={confirm.isPending}
           onConfirm={async (values, deleteImage) => {
             try {

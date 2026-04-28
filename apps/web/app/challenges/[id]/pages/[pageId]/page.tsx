@@ -36,6 +36,7 @@ import { Separator } from '@/components/ui/separator';
 import { usePage } from '@/lib/api/hooks/usePages';
 import { ApiError, useTemplate } from '@/lib/api/hooks/useTemplate';
 import type { components } from '@/lib/api/schema';
+import { itemRendersOnIsoDate } from '@/lib/weekdays';
 
 type ItemResultRead = components['schemas']['ItemResultRead'];
 
@@ -169,8 +170,12 @@ export default function PageDetailPage() {
   const page = pageQuery.data;
   const template = templateQuery.data;
   const items = template?.items ?? [];
+  // Filter by both is_active (soft-deleted items) AND weekdays_mask
+  // (per-day recurrence). The page's iso_date drives the weekday lookup,
+  // not "today" — a Monday's page must show Monday items even if the
+  // user opens it on a Wednesday.
   const activeItems = items
-    .filter((i) => i.is_active)
+    .filter((i) => i.is_active && itemRendersOnIsoDate(i, page.iso_date))
     .sort((a, b) => a.position_index - b.position_index);
   const itemResultCount = page.item_results?.length ?? 0;
   const challengeTotal = page.challenge_total ?? 0;

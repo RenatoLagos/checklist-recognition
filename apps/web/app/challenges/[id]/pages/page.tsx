@@ -22,6 +22,7 @@ import { useParams } from 'next/navigation';
 import { useEffect, useMemo } from 'react';
 import { AlertCircle } from 'lucide-react';
 
+import { AutoGeneratePagesDialog } from '@/components/pages/AutoGeneratePagesDialog';
 import { CreatePageDialog } from '@/components/pages/CreatePageDialog';
 import { PageCard } from '@/components/pages/PageCard';
 import { Button } from '@/components/ui/button';
@@ -192,6 +193,18 @@ export default function ChallengePagesListPage() {
           <Button asChild variant="outline">
             <Link href={`/challenges/${challengeId}`}>Back</Link>
           </Button>
+          <AutoGeneratePagesDialog
+            challengeId={challengeId}
+            unusedDays={unusedDays}
+            disabled={allDaysUsed || noTotalDays}
+            disabledReason={
+              noTotalDays
+                ? 'Challenge has no total_days'
+                : allDaysUsed
+                  ? 'All days instantiated'
+                  : undefined
+            }
+          />
           <CreatePageDialog
             challengeId={challengeId}
             unusedDays={unusedDays}

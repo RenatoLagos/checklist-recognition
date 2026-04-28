@@ -50,6 +50,8 @@ import { type PdfVariant } from '@/lib/schemas/template';
 
 type PageInstanceCreateBody = components['schemas']['PageInstanceCreate'];
 type PageInstanceRead = components['schemas']['PageInstanceRead'];
+type PageAutoGenerateBody = components['schemas']['PageAutoGenerateRequest'];
+type PageAutoGenerateResult = components['schemas']['PageAutoGenerateResponse'];
 
 /**
  * Variables for {@link useRenderPage}. The `variant` is the variant the user
@@ -112,6 +114,72 @@ export function useCreatePage(challengeId: string) {
     onError: (error) => {
       // 409 (duplicate day) and 422 (day > total_days) both land here. No
       // cache mutation — the server row hasn't changed.
+      toast.error(error.message);
+    },
+  });
+}
+
+/**
+ * POST /api/v1/challenges/{challenge_id}/pages/auto-generate.
+ *
+ * Bulk-create the next N missing pages for a challenge. Body is
+ * `{count: number}` (1..120 inclusive); the server walks
+ * `1..total_days`, finds the first gap, and creates up to `count` new
+ * pages (skipping already-present days silently).
+ *
+ * Idempotent: a retry with the same body never creates duplicates
+ * (the day uniqueness invariant + in-walk skip check both enforce
+ * it). On success, surfaces the created/skipped counts via toast and
+ * invalidates the same key set as `useCreatePage` (D10) plus
+ * `keys.landing.all()` (M10 contract — bulk-create changes the
+ * landing-card progress).
+ */
+export function useAutoGeneratePages(challengeId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation<PageAutoGenerateResult, Error, PageAutoGenerateBody>({
+    mutationFn: async (payload) => {
+      const { data, error } = await api.POST(
+        '/api/v1/challenges/{challenge_id}/pages/auto-generate',
+        {
+          params: { path: { challenge_id: challengeId } },
+          body: payload,
+        },
+      );
+      if (error || !data) {
+        throw new Error(normalizeApiError(error));
+      }
+      return data;
+    },
+    onSuccess: async (result) => {
+      // Surface a single, actionable toast. "0 created" can happen when
+      // the challenge is already full — the user gets explicit feedback
+      // instead of a misleading "Pages generated" with nothing visible.
+      if (result.created_count === 0) {
+        toast.info('No new pages were generated');
+      } else if (result.created_count === 1) {
+        toast.success('1 page generated');
+      } else {
+        toast.success(`${result.created_count} pages generated`);
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: keys.pages.list(challengeId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: keys.challenges.detail(challengeId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: keys.challenges.list(),
+        }),
+        // M10: bulk-creating pages changes the challenge's elapsed
+        // day count which the landing card surfaces as progress.
+        queryClient.invalidateQueries({
+          queryKey: keys.landing.all(),
+        }),
+      ]);
+    },
+    onError: (error) => {
       toast.error(error.message);
     },
   });

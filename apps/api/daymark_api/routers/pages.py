@@ -83,7 +83,7 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
 
@@ -116,6 +116,8 @@ from daymark_api.models.user import User
 from daymark_api.schemas.pages import (
     ItemResultRead,
     ItemResultUpsertRequest,
+    PageAutoGenerateRequest,
+    PageAutoGenerateResponse,
     PageInstanceCreate,
     PageInstanceRead,
     PageRenderRequest,
@@ -329,6 +331,171 @@ async def create_challenge_page(
     # fails after commit even with expire_on_commit=False.
     await session.refresh(page, attribute_names=["item_results"])
     return PageInstanceRead.model_validate(page)
+
+
+# ---------------------------------------------------------------------------
+# Bulk auto-generate (post-M10 follow-up)
+# ---------------------------------------------------------------------------
+
+
+@challenges_pages_router.post(
+    "/{challenge_id}/pages/auto-generate",
+    response_model=PageAutoGenerateResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Bulk-create the next N missing pages for a challenge",
+)
+async def auto_generate_challenge_pages(
+    challenge_id: UUID,
+    payload: PageAutoGenerateRequest,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> PageAutoGenerateResponse:
+    """Walk ``1..total_days``, find the first gap, and bulk-create ``count`` pages.
+
+    Behavior:
+
+    * Loads every existing ``challenge_day`` for the challenge in a
+      single SELECT (set lookup is O(1) thereafter).
+    * Walks ``day=1..total_days`` to find the smallest missing day.
+      Starting there, INSERTs up to ``count`` new pages, skipping any
+      already-present day silently and stopping when ``day >
+      total_days``. The walk takes ``count + skipped_count`` steps in
+      the worst case, capped at ``total_days``.
+    * Each new page's ``iso_date`` is computed as
+      ``challenge.start_date + (challenge_day - 1)`` days; its
+      ``display_date`` is the ISO string verbatim (the same shape the
+      M11 follow-up renders via the frontend formatter — backend
+      stays stable).
+    * ``template_id`` is resolved from the challenge's most-recently
+      created page's template; if the challenge has no pages yet,
+      we fall back to the user's only template (a user with multiple
+      templates and an empty challenge gets 422 with a hint to create
+      the first page manually so the bulk endpoint can pick up the
+      pinned template).
+    * Idempotency: a retry with the same body never creates
+      duplicates — the day uniqueness constraint
+      (``uq_page_instances_challenge_day``) plus the in-walk skip
+      check both enforce it. The whole operation runs in the
+      request-scoped session's transaction so a partial failure
+      rolls back cleanly.
+
+    Parameters:
+        challenge_id: UUIDv7 of the parent challenge (path param).
+        payload: Validated :class:`PageAutoGenerateRequest` body
+            (``count`` only, 1..120 inclusive).
+        current_user: Auth-resolved :class:`User`.
+        session: Request-scoped session; committed on success.
+
+    Returns:
+        :class:`PageAutoGenerateResponse` with the created/skipped
+        counts plus the first/last new ``challenge_day`` (or
+        ``None`` when nothing was inserted).
+
+    Raises:
+        NotFoundError: 404 when the challenge is not owned by the
+            current user.
+        HTTPException: 422 when the challenge has zero ``total_days``
+            or the bulk endpoint cannot resolve a template
+            (challenge with no prior pages and the user has zero or
+            multiple templates).
+    """
+
+    challenge = await _fetch_challenge_or_404(session, current_user, challenge_id)
+
+    if challenge.total_days <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="challenge.total_days must be > 0 to auto-generate pages",
+        )
+
+    # Existing days — single SELECT, set membership lookups O(1).
+    existing_days_stmt = (
+        page_scoped_select(PageInstance, current_user)
+        .where(PageInstance.challenge_id == challenge.id)
+        .with_only_columns(PageInstance.challenge_day)
+    )
+    existing_days_rows = (await session.execute(existing_days_stmt)).all()
+    existing_days: set[int] = {
+        row[0] for row in existing_days_rows if row[0] is not None
+    }
+
+    # Resolve which template the new pages should reference. Prefer
+    # the most recently created page's template (the one the user
+    # has been actively using). If no prior pages exist, fall back
+    # to the user's only template; an ambiguous fallback (zero or
+    # multiple templates) is surfaced as 422 so the client can
+    # prompt the user to create the first page through the regular
+    # single-create dialog (which already asks for template_id).
+    template_id_resolved = await _resolve_bulk_template_id(
+        session, current_user, challenge.id,
+    )
+    if template_id_resolved is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "Cannot resolve a default template for bulk page creation. "
+                "Create the first page manually so the template gets pinned, "
+                "then retry auto-generate."
+            ),
+        )
+    template = await _fetch_template_or_404(session, current_user, template_id_resolved)
+
+    # Walk 1..total_days, find the first missing day, then create
+    # `count` pages skipping already-present days.
+    total_days = challenge.total_days
+    requested = payload.count
+    created_pages: list[PageInstance] = []
+    skipped_count = 0
+    day = 1
+    while day <= total_days and len(created_pages) < requested:
+        if day in existing_days:
+            # Only count "skips" once we've started filling — the
+            # leading present prefix isn't a skip, it's the offset
+            # to the first gap. We still increment ``day`` regardless.
+            if created_pages:
+                skipped_count += 1
+            day += 1
+            continue
+        iso_date = challenge.start_date + timedelta(days=day - 1)
+        page = PageInstance(
+            template_id=template.id,
+            template_version=template.version,
+            challenge_id=challenge.id,
+            challenge_day=day,
+            challenge_total=total_days,
+            display_date=iso_date.isoformat(),
+            iso_date=iso_date,
+            qr_payload=None,
+            pdf_file_path=None,
+        )
+        session.add(page)
+        created_pages.append(page)
+        existing_days.add(day)
+        day += 1
+
+    await session.commit()
+
+    if not created_pages:
+        return PageAutoGenerateResponse(
+            created_count=0,
+            skipped_count=skipped_count,
+            first_created_day=None,
+            last_created_day=None,
+        )
+
+    # ``challenge_day`` is set on every new row above; the walker
+    # inserts strictly increasing days so first/last come from the
+    # ends of the list directly.
+    first_day = created_pages[0].challenge_day
+    last_day = created_pages[-1].challenge_day
+    assert first_day is not None and last_day is not None
+
+    return PageAutoGenerateResponse(
+        created_count=len(created_pages),
+        skipped_count=skipped_count,
+        first_created_day=first_day,
+        last_created_day=last_day,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -960,6 +1127,57 @@ async def _fetch_page_or_404(
     if page is None:
         raise NotFoundError("Page not found")
     return page
+
+
+async def _resolve_bulk_template_id(
+    session: AsyncSession,
+    user: User,
+    challenge_id: UUID,
+) -> UUID | None:
+    """Pick the template the bulk auto-generate endpoint should snapshot.
+
+    Resolution order (post-M10 follow-up):
+
+    1. Most recently created :class:`PageInstance` for the challenge
+       (user-scoped through ``page_scoped_select``). The user has
+       already pinned a template by creating that page manually, so
+       reusing it keeps the bulk-generated pages consistent with
+       what they were just looking at.
+    2. If the challenge has no pages yet, fall back to the user's
+       only :class:`Template`. A single-template account is the
+       common case in v1 (single-user app), so this handles the
+       "first time using the bulk button on a brand-new challenge"
+       path.
+    3. Otherwise return ``None`` — the caller surfaces 422 with a
+       hint to create the first page through the single-create
+       dialog (which carries an explicit template_id field).
+    """
+
+    # Step 1 — last page's template.
+    last_page_stmt = (
+        page_scoped_select(PageInstance, user)
+        .where(PageInstance.challenge_id == challenge_id)
+        .with_only_columns(PageInstance.template_id)
+        .order_by(PageInstance.created_at.desc(), PageInstance.id.desc())
+        .limit(1)
+    )
+    last_template_id = (
+        await session.execute(last_page_stmt)
+    ).scalar_one_or_none()
+    if last_template_id is not None:
+        return last_template_id
+
+    # Step 2 — user has exactly one template?
+    templates_stmt = (
+        user_scoped_select(Template, user)
+        .with_only_columns(Template.id)
+        .limit(2)
+    )
+    rows = (await session.execute(templates_stmt)).all()
+    if len(rows) == 1:
+        return rows[0][0]
+
+    return None
 
 
 async def _fetch_template_for_render(

@@ -216,6 +216,73 @@ class PageInstanceRead(ReadModel):
     created_at: datetime
 
 
+class PageAutoGenerateRequest(StrictModel):
+    """Request body for ``POST /api/v1/challenges/{challenge_id}/pages/auto-generate``.
+
+    Auto-generates the next ``count`` pages for the challenge, starting
+    from the FIRST missing day in ``1..challenge.total_days``. The
+    server walks the existing ``(challenge_id, challenge_day)`` set,
+    finds the smallest gap, and bulk-INSERTs that day plus the next
+    ``count - 1`` non-existing days (skipping any day that already
+    exists silently). Generation stops at ``challenge.total_days`` —
+    a request that would overflow simply produces fewer pages.
+
+    The bulk endpoint is intentionally count-only: clients do not
+    pick the start day, do not provide ``display_date``, and do not
+    pick a template. The server derives:
+
+    * ``iso_date`` from ``challenge.start_date + (challenge_day - 1)``
+      days (matches the natural calendar walk).
+    * ``display_date`` from the ISO date verbatim (the M11 follow-up
+      is to render that token via the frontend formatter so the
+      server keeps owning a stable, machine-readable string).
+    * ``template_id`` is the challenge's most-recent already-created
+      page's template, or — if no pages exist yet — the user's
+      first/only template (cross-user templates are ignored). A
+      challenge that cannot resolve a template returns 422.
+
+    Idempotency: the ``uq_page_instances_challenge_day`` UNIQUE
+    constraint already enforces "no two pages for the same day"; the
+    handler additionally skips already-present days inside the
+    transaction so a retry with the same body never creates
+    duplicates.
+
+    Attributes:
+        count: Number of pages to create. Must satisfy ``1 <= count
+            <= 120``. Counts beyond the challenge length are clipped
+            on the server side; counts below 1 / above 120 trip 422.
+    """
+
+    count: int = Field(..., ge=1, le=120)
+
+
+class PageAutoGenerateResponse(ReadModel):
+    """Response body for ``POST /challenges/{id}/pages/auto-generate``.
+
+    Reports the bulk-create outcome. ``created_count`` is the number
+    of new rows actually INSERTed; ``skipped_count`` is the number of
+    days the walker visited that were already present (silently
+    skipped per idempotency contract). ``first_created_day`` /
+    ``last_created_day`` are ``None`` when ``created_count == 0`` —
+    e.g. the challenge is already full or every day in the requested
+    window already existed.
+
+    Attributes:
+        created_count: Pages newly inserted by this call.
+        skipped_count: Pages the walker visited but did not insert
+            because they already existed (silently skipped).
+        first_created_day: 1-based ``challenge_day`` of the first new
+            page, or ``None`` when ``created_count == 0``.
+        last_created_day: 1-based ``challenge_day`` of the last new
+            page, or ``None`` when ``created_count == 0``.
+    """
+
+    created_count: int
+    skipped_count: int
+    first_created_day: int | None = None
+    last_created_day: int | None = None
+
+
 class PageRenderRequest(StrictModel):
     """Optional body for ``POST /api/v1/pages/{page_id}/render``.
 
@@ -268,6 +335,8 @@ class ItemResultUpsertRequest(StrictModel):
 __all__ = [
     "ItemResultRead",
     "ItemResultUpsertRequest",
+    "PageAutoGenerateRequest",
+    "PageAutoGenerateResponse",
     "PageInstanceCreate",
     "PageInstanceRead",
     "PageRenderRequest",

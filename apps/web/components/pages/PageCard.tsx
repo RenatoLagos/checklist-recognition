@@ -29,6 +29,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import type { PageInstanceRead } from '@/lib/api/hooks/usePages';
+import { formatPageDateTitle } from '@/lib/datetime';
 
 type Props = {
   page: PageInstanceRead;
@@ -59,7 +60,7 @@ export function PageCard({
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <CardTitle className="truncate text-base">
-                {page.display_date}
+                {formatPageDateTitle(page.iso_date)}
               </CardTitle>
               <CardDescription className="truncate">
                 {page.iso_date}

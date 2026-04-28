@@ -36,6 +36,7 @@ import { Separator } from '@/components/ui/separator';
 import { usePage } from '@/lib/api/hooks/usePages';
 import { ApiError, useTemplate } from '@/lib/api/hooks/useTemplate';
 import type { components } from '@/lib/api/schema';
+import { formatPageDateTitle } from '@/lib/datetime';
 import { itemRendersOnIsoDate } from '@/lib/weekdays';
 
 type ItemResultRead = components['schemas']['ItemResultRead'];
@@ -66,10 +67,11 @@ export default function PageDetailPage() {
   const templateQuery = useTemplate(templateId);
 
   useEffect(() => {
-    if (pageQuery.data?.display_date) {
-      document.title = `Day ${pageQuery.data.challenge_day} · ${pageQuery.data.display_date} · Daymark`;
+    if (pageQuery.data?.iso_date) {
+      const title = formatPageDateTitle(pageQuery.data.iso_date);
+      document.title = `Day ${pageQuery.data.challenge_day} · ${title} · Daymark`;
     }
-  }, [pageQuery.data?.challenge_day, pageQuery.data?.display_date]);
+  }, [pageQuery.data?.challenge_day, pageQuery.data?.iso_date]);
 
   // Result lookup map (result-by-template_item_id). Recomputed whenever the
   // page payload changes; cost is negligible vs. scanning per render.
@@ -197,7 +199,7 @@ export default function PageDetailPage() {
             )}
           </p>
           <h1 className="font-heading text-2xl font-semibold tracking-tight">
-            {page.display_date}
+            {formatPageDateTitle(page.iso_date)}
           </h1>
           <div className="mt-1 flex items-center gap-2">
             <Badge

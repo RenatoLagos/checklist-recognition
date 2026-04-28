@@ -657,6 +657,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/challenges/{challenge_id}/pages/auto-generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk-create the next N missing pages for a challenge
+         * @description Walk ``1..total_days``, find the first gap, and bulk-create ``count`` pages.
+         *
+         *     Behavior:
+         *
+         *     * Loads every existing ``challenge_day`` for the challenge in a
+         *       single SELECT (set lookup is O(1) thereafter).
+         *     * Walks ``day=1..total_days`` to find the smallest missing day.
+         *       Starting there, INSERTs up to ``count`` new pages, skipping any
+         *       already-present day silently and stopping when ``day >
+         *       total_days``. The walk takes ``count + skipped_count`` steps in
+         *       the worst case, capped at ``total_days``.
+         *     * Each new page's ``iso_date`` is computed as
+         *       ``challenge.start_date + (challenge_day - 1)`` days; its
+         *       ``display_date`` is the ISO string verbatim (the same shape the
+         *       M11 follow-up renders via the frontend formatter — backend
+         *       stays stable).
+         *     * ``template_id`` is resolved from the challenge's most-recently
+         *       created page's template; if the challenge has no pages yet,
+         *       we fall back to the user's only template (a user with multiple
+         *       templates and an empty challenge gets 422 with a hint to create
+         *       the first page manually so the bulk endpoint can pick up the
+         *       pinned template).
+         *     * Idempotency: a retry with the same body never creates
+         *       duplicates — the day uniqueness constraint
+         *       (``uq_page_instances_challenge_day``) plus the in-walk skip
+         *       check both enforce it. The whole operation runs in the
+         *       request-scoped session's transaction so a partial failure
+         *       rolls back cleanly.
+         *
+         *     Parameters:
+         *         challenge_id: UUIDv7 of the parent challenge (path param).
+         *         payload: Validated :class:`PageAutoGenerateRequest` body
+         *             (``count`` only, 1..120 inclusive).
+         *         current_user: Auth-resolved :class:`User`.
+         *         session: Request-scoped session; committed on success.
+         *
+         *     Returns:
+         *         :class:`PageAutoGenerateResponse` with the created/skipped
+         *         counts plus the first/last new ``challenge_day`` (or
+         *         ``None`` when nothing was inserted).
+         *
+         *     Raises:
+         *         NotFoundError: 404 when the challenge is not owned by the
+         *             current user.
+         *         HTTPException: 422 when the challenge has zero ``total_days``
+         *             or the bulk endpoint cannot resolve a template
+         *             (challenge with no prior pages and the user has zero or
+         *             multiple templates).
+         */
+        post: operations["auto_generate_challenge_pages_api_v1_challenges__challenge_id__pages_auto_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pages/{page_id}": {
         parameters: {
             query?: never;
@@ -1584,6 +1651,78 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /**
+         * PageAutoGenerateRequest
+         * @description Request body for ``POST /api/v1/challenges/{challenge_id}/pages/auto-generate``.
+         *
+         *     Auto-generates the next ``count`` pages for the challenge, starting
+         *     from the FIRST missing day in ``1..challenge.total_days``. The
+         *     server walks the existing ``(challenge_id, challenge_day)`` set,
+         *     finds the smallest gap, and bulk-INSERTs that day plus the next
+         *     ``count - 1`` non-existing days (skipping any day that already
+         *     exists silently). Generation stops at ``challenge.total_days`` —
+         *     a request that would overflow simply produces fewer pages.
+         *
+         *     The bulk endpoint is intentionally count-only: clients do not
+         *     pick the start day, do not provide ``display_date``, and do not
+         *     pick a template. The server derives:
+         *
+         *     * ``iso_date`` from ``challenge.start_date + (challenge_day - 1)``
+         *       days (matches the natural calendar walk).
+         *     * ``display_date`` from the ISO date verbatim (the M11 follow-up
+         *       is to render that token via the frontend formatter so the
+         *       server keeps owning a stable, machine-readable string).
+         *     * ``template_id`` is the challenge's most-recent already-created
+         *       page's template, or — if no pages exist yet — the user's
+         *       first/only template (cross-user templates are ignored). A
+         *       challenge that cannot resolve a template returns 422.
+         *
+         *     Idempotency: the ``uq_page_instances_challenge_day`` UNIQUE
+         *     constraint already enforces "no two pages for the same day"; the
+         *     handler additionally skips already-present days inside the
+         *     transaction so a retry with the same body never creates
+         *     duplicates.
+         *
+         *     Attributes:
+         *         count: Number of pages to create. Must satisfy ``1 <= count
+         *             <= 120``. Counts beyond the challenge length are clipped
+         *             on the server side; counts below 1 / above 120 trip 422.
+         */
+        PageAutoGenerateRequest: {
+            /** Count */
+            count: number;
+        };
+        /**
+         * PageAutoGenerateResponse
+         * @description Response body for ``POST /challenges/{id}/pages/auto-generate``.
+         *
+         *     Reports the bulk-create outcome. ``created_count`` is the number
+         *     of new rows actually INSERTed; ``skipped_count`` is the number of
+         *     days the walker visited that were already present (silently
+         *     skipped per idempotency contract). ``first_created_day`` /
+         *     ``last_created_day`` are ``None`` when ``created_count == 0`` —
+         *     e.g. the challenge is already full or every day in the requested
+         *     window already existed.
+         *
+         *     Attributes:
+         *         created_count: Pages newly inserted by this call.
+         *         skipped_count: Pages the walker visited but did not insert
+         *             because they already existed (silently skipped).
+         *         first_created_day: 1-based ``challenge_day`` of the first new
+         *             page, or ``None`` when ``created_count == 0``.
+         *         last_created_day: 1-based ``challenge_day`` of the last new
+         *             page, or ``None`` when ``created_count == 0``.
+         */
+        PageAutoGenerateResponse: {
+            /** Created Count */
+            created_count: number;
+            /** Skipped Count */
+            skipped_count: number;
+            /** First Created Day */
+            first_created_day?: number | null;
+            /** Last Created Day */
+            last_created_day?: number | null;
         };
         /**
          * PageInstanceCreate
@@ -2834,6 +2973,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageInstanceRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auto_generate_challenge_pages_api_v1_challenges__challenge_id__pages_auto_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageAutoGenerateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageAutoGenerateResponse"];
                 };
             };
             /** @description Validation Error */

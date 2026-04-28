@@ -115,6 +115,10 @@ class TemplateItemRead(ReadModel):
     roi_config: dict[str, Any]
     is_required: bool
     is_active: bool
+    # Per-item weekday filter (post-M10 follow-up). 7-bit bitmask:
+    # bit 0 = Monday … bit 6 = Sunday (matches
+    # ``datetime.date.weekday()``). ``127`` = all days (legacy default).
+    weekdays_mask: int
 
 
 class TemplateCreate(StrictModel):
@@ -314,6 +318,14 @@ class TemplateItemCreate(StrictModel):
     position_index: int | None = Field(None, ge=0)
     roi_config: dict[str, Any] = Field(default_factory=dict)
     is_required: bool = False
+    # Per-item weekday filter (post-M10 follow-up). 7-bit bitmask:
+    # bit 0 = Monday … bit 6 = Sunday (matches
+    # ``datetime.date.weekday()``). ``127`` (all days) is the
+    # backwards-compatible default — drop it to anything else only
+    # when the caller explicitly wants the item to skip some days.
+    # The DB CHECK ``ck_template_items_weekdays_mask`` (migration
+    # 0009) is the authoritative bound.
+    weekdays_mask: int = Field(default=127, ge=0, le=127)
 
     @field_validator("roi_config", mode="before")
     @classmethod
@@ -358,6 +370,12 @@ class TemplateItemUpdate(StrictModel):
     roi_config: dict[str, Any] | None = None
     is_required: bool | None = None
     is_active: bool | None = None
+    # Per-item weekday filter — ``None`` means "do not touch this
+    # column" (matches the partial-update contract every other PATCH
+    # field uses). An explicit value is bounded to ``[0, 127]``;
+    # ``exclude_unset`` in the handler turns missing keys into a
+    # no-op, identical to the other optional fields above.
+    weekdays_mask: int | None = Field(default=None, ge=0, le=127)
 
     @field_validator("roi_config", mode="before")
     @classmethod

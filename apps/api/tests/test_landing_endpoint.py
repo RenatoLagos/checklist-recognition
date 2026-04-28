@@ -911,3 +911,180 @@ async def test_landing_does_not_surface_other_users_challenges(
     assert body["global_stats"]["total_challenges"] == 0
     assert body["challenges"] == []
     assert body["heatmap"] == []
+
+
+# ---------------------------------------------------------------------------
+# Aggregation self-correction with the per-item weekdays_mask filter.
+# ---------------------------------------------------------------------------
+#
+# The render endpoint filters items by weekday before rendering, so the
+# child ``item_results`` rows that the upsert path creates only cover
+# the items that were actually printed on the page. The landing
+# aggregation reads ``len(page.item_results)`` as the per-day total, so
+# dropping items at render time naturally drops them from the
+# denominator — no bookkeeping needed in services/landing.py.
+#
+# This test pins that contract: a mixed-weekday template still
+# produces a clean 100% on a day where only one item is in scope, even
+# though the parent template has multiple items with different masks.
+
+
+@pytest.mark.asyncio
+async def test_aggregation_self_corrects_with_weekday_filter(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    make_template: Any,
+    make_template_item: Any,
+    make_challenge: Any,
+    make_page_instance: Any,
+    make_item_result: Any,
+) -> None:
+    """Per-day percent uses the FILTERED denominator, not the full template.
+
+    Seed: a challenge with two items on its template — one item whose
+    mask matches today's weekday and one item whose mask matches a
+    different weekday. The page lands on today, so only the matching
+    item's ``item_result`` row would have been created by the
+    render → upsert flow. The user marks the single visible item as
+    checked.
+
+    Expected: per-day percent = 100% (1 checked / 1 total). A naive
+    aggregator that read ``len(template.items)`` instead of
+    ``len(page.item_results)`` would show 50% (1 checked / 2 total),
+    which is the bug we're guarding against — that bug would also
+    drag the day below the 70% streak threshold and silently break
+    the "good day" classification.
+
+    Anchored to ``date.today()`` (UTC server time) so the challenge's
+    ``elapsed_days_count`` is exactly 1 — keeps the math trivially
+    100% regardless of when the suite runs.
+    """
+
+    from sqlalchemy import select, text as _sql_text
+
+    from daymark_api.core.config import get_settings
+    from daymark_api.models.scan import Scan
+
+    settings = get_settings()
+    seeded_user = (
+        await db_session.execute(
+            select(User).where(User.email == settings.daymark_user_email),
+        )
+    ).scalar_one()
+
+    today = _today()
+    today_weekday = today.weekday()
+    # Pick "the day after today" as the off-day so the off-day mask
+    # cannot accidentally include today's weekday bit. Also handles
+    # the wrap-around at Sunday (weekday=6 → next is Monday=0).
+    off_weekday = (today_weekday + 1) % 7
+
+    # Active challenge anchored on today — elapsed_days_count = 1, so
+    # the per-day good-day count divides cleanly into 100%.
+    challenge = await make_challenge(
+        seeded_user,
+        name="weekday-filter-active",
+        total_days=30,
+        start_date=today,
+        status="active",
+    )
+    template = await make_template(seeded_user, name="weekday-filter-tpl")
+    item_today = await make_template_item(
+        template, label="today-only", position_index=0
+    )
+    item_off = await make_template_item(
+        template, label="off-day-only", position_index=1
+    )
+    # Set the per-item masks via raw SQL (the wire-level PATCH path
+    # is exercised in test_template_items_crud.py; this test focuses
+    # on the aggregation invariant).
+    await db_session.execute(
+        _sql_text(
+            "UPDATE template_items SET weekdays_mask = :m WHERE id = :i"
+        ),
+        {"m": 1 << today_weekday, "i": item_today.id},
+    )
+    await db_session.execute(
+        _sql_text(
+            "UPDATE template_items SET weekdays_mask = :m WHERE id = :i"
+        ),
+        {"m": 1 << off_weekday, "i": item_off.id},
+    )
+
+    page = await make_page_instance(
+        template=template,
+        challenge=challenge,
+        challenge_day=1,
+        iso_date=today,
+        display_date=today.isoformat(),
+    )
+
+    # Simulate the render -> upsert flow: only the today-only item is
+    # on the page, so only its item_result row exists. (The render
+    # endpoint itself is exercised in test_pages_render.py; here we
+    # reproduce the post-render state directly because the landing
+    # aggregation only depends on what's in page.item_results.)
+    scan = Scan(
+        page_instance_id=page.id,
+        uploaded_by_user_id=seeded_user.id,
+        image_path=f"/tmp/{page.id}.jpg",
+        processing_status="completed",
+    )
+    db_session.add(scan)
+    await db_session.flush()
+
+    await make_item_result(
+        page=page,
+        item=item_today,
+        value=True,
+        scan_id=scan.id,
+    )
+    # NOTE: no item_result for item_off — it wasn't on the printed
+    # page, so the upsert flow never created a row for it. This is
+    # the exact state the render filter produces in production.
+
+    await db_session.flush()
+
+    # Hit the landing endpoint and assert the active card.
+    response = await client.get("/api/v1/landing")
+    assert response.status_code == 200, response.text
+    body = response.json()
+
+    cards = body["challenges"]
+    assert len(cards) == 1
+    card = cards[0]
+    assert card["name"] == "weekday-filter-active"
+    # 1 good day / 1 elapsed day = 100%. If the aggregator computed
+    # the per-day percent off ``len(template.items)`` (1 checked / 2
+    # total = 50%) instead of ``len(page.item_results)``, the day
+    # would fall below the 70% streak threshold → not a good day →
+    # progress_percent = 0%. The 100% assertion is the canary.
+    assert card["progress_percent"] == 100, (
+        f"Expected progress_percent=100 (filter self-corrects the "
+        f"denominator); got {card['progress_percent']}. The aggregator "
+        f"must read len(page.item_results), not len(template.items)."
+    )
+    # And the per-day percent crosses the 70% threshold, so the day is
+    # a good day → current_streak == 1.
+    assert card["current_streak"] == 1, (
+        f"Expected current_streak=1 (one good day with the filtered "
+        f"denominator); got {card['current_streak']}."
+    )
+
+    # Heatmap path uses the same snapshot rule as _build_day_percents:
+    # today's cell must be 100%, NOT 50%. Guards against the
+    # _aggregate_day_counts denominator drifting back to
+    # len(template.items) — that bug would render today's heatmap cell
+    # as a 50% intensity (1 checked of 2 "items") instead of the true
+    # 100% the user actually achieved.
+    today_cells = [c for c in body["heatmap"] if c["date"] == today.isoformat()]
+    assert len(today_cells) == 1, (
+        f"Heatmap should have exactly one cell for today; got "
+        f"{[c['date'] for c in body['heatmap']]}"
+    )
+    assert today_cells[0]["percent"] == 100, (
+        f"Expected today's heatmap cell percent=100 (filter self-corrects "
+        f"the denominator); got {today_cells[0]['percent']}. The heatmap "
+        f"aggregator must read len(page.item_results), not "
+        f"len(template.items) — same snapshot rule as _build_day_percents."
+    )

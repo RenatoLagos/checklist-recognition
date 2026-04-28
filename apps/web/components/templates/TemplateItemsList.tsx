@@ -33,6 +33,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, type SubmitHandler } from 'react-hook-form';
 
 import { TemplateItemRow } from '@/components/templates/TemplateItemRow';
+import { WeekdayToggleRow } from '@/components/templates/WeekdayToggleRow';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import {
@@ -51,6 +52,7 @@ import {
 } from '@/lib/api/hooks/useTemplateItems';
 import type { components } from '@/lib/api/schema';
 import {
+  WEEKDAYS_MASK_ALL,
   templateItemCreateSchema,
   type TemplateItemCreateInput,
 } from '@/lib/schemas/templateItem';
@@ -82,6 +84,9 @@ export function TemplateItemsList({ templateId, items }: Props) {
       label: '',
       description: '',
       is_required: false,
+      // Start with every weekday on — same as the server's
+      // column-level default. The user toggles bits off to skip days.
+      weekdays_mask: WEEKDAYS_MASK_ALL,
     },
   });
 
@@ -104,6 +109,11 @@ export function TemplateItemsList({ templateId, items }: Props) {
           ? values.description
           : null,
       is_required: values.is_required ?? false,
+      // Always send the chosen mask. ``WEEKDAYS_MASK_ALL`` (127) is
+      // the same value the server's column default applies, so a
+      // user who never touches the toggle row gets a wire payload
+      // identical to the legacy create flow.
+      weekdays_mask: values.weekdays_mask ?? WEEKDAYS_MASK_ALL,
     };
     try {
       await create.mutateAsync(body);
@@ -111,6 +121,7 @@ export function TemplateItemsList({ templateId, items }: Props) {
         label: '',
         description: '',
         is_required: false,
+        weekdays_mask: WEEKDAYS_MASK_ALL,
       });
     } catch {
       // Hook toasts.
@@ -172,6 +183,25 @@ export function TemplateItemsList({ templateId, items }: Props) {
                     <FormLabel>Label</FormLabel>
                     <FormControl>
                       <Input placeholder="Agua 2L" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={addForm.control}
+                name="weekdays_mask"
+                render={({ field }) => (
+                  <FormItem className="flex flex-col">
+                    <FormLabel className="mb-2">Días</FormLabel>
+                    <FormControl>
+                      <WeekdayToggleRow
+                        idPrefix="add-item"
+                        value={field.value ?? WEEKDAYS_MASK_ALL}
+                        onChange={(mask) => field.onChange(mask)}
+                        disabled={create.isPending}
+                      />
                     </FormControl>
                     <FormMessage />
                   </FormItem>

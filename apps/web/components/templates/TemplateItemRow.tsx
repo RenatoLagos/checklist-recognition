@@ -33,6 +33,7 @@ import { ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useForm, type SubmitHandler } from 'react-hook-form';
 
+import { WeekdayToggleRow } from '@/components/templates/WeekdayToggleRow';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -59,6 +60,7 @@ import {
 } from '@/lib/api/hooks/useTemplateItems';
 import type { components } from '@/lib/api/schema';
 import {
+  WEEKDAYS_MASK_ALL,
   templateItemUpdateSchema,
   type TemplateItemUpdateInput,
 } from '@/lib/schemas/templateItem';
@@ -96,6 +98,9 @@ export function TemplateItemRow({
       label: item.label,
       description: item.description ?? '',
       is_required: item.is_required,
+      // Server returns the current mask on TemplateItemRead; legacy
+      // rows arrive as 127 (all days) via the column-level default.
+      weekdays_mask: item.weekdays_mask ?? WEEKDAYS_MASK_ALL,
     },
   });
 
@@ -107,6 +112,10 @@ export function TemplateItemRow({
           ? values.description
           : null,
       is_required: values.is_required ?? false,
+      // The bitmask is always sent. Sending `127` for an unchanged
+      // legacy row is a no-op on the server (matches the column
+      // default) and keeps the wire payload uniform across rows.
+      weekdays_mask: values.weekdays_mask ?? WEEKDAYS_MASK_ALL,
     };
     try {
       await update.mutateAsync(body);
@@ -217,6 +226,25 @@ export function TemplateItemRow({
                         className="size-4 accent-foreground"
                         checked={field.value ?? false}
                         onChange={(e) => field.onChange(e.target.checked)}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name="weekdays_mask"
+                render={({ field }) => (
+                  <FormItem className="flex flex-col">
+                    <FormLabel className="mb-2">Días</FormLabel>
+                    <FormControl>
+                      <WeekdayToggleRow
+                        idPrefix={item.id}
+                        value={field.value ?? WEEKDAYS_MASK_ALL}
+                        onChange={(mask) => field.onChange(mask)}
+                        disabled={update.isPending || del.isPending}
                       />
                     </FormControl>
                     <FormMessage />

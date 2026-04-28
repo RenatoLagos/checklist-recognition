@@ -223,6 +223,7 @@ async def test_alembic_head_is_at_or_above_0007(async_engine: AsyncEngine) -> No
     valid_heads_at_or_above_0007 = {
         "0007_template_pdf_variant",
         "0008_user_profile_fields",
+        "0009_template_items_weekdays",
     }
     assert version in valid_heads_at_or_above_0007, (
         f"Alembic head is {version!r}; expected one of "

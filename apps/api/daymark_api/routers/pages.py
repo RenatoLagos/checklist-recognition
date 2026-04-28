@@ -521,13 +521,24 @@ async def render_page(
     # value, which is what the new UX needs.
     chosen_variant = body.pdf_variant or template.pdf_variant or "default"
 
+    # Per-item weekdays filter (post-M10 follow-up). The bitmask
+    # convention is bit 0 = Monday … bit 6 = Sunday, which matches
+    # ``datetime.date.weekday()`` directly — so a single shift
+    # produces the bit to AND-test against the item's mask.
+    # ``page.iso_date`` is the page's calendar date (NOT today's
+    # date) so a re-render of an old page still uses the original
+    # weekday — the filter is consistent with the printed page.
+    # Items with the legacy default ``127`` (all bits set) match
+    # every weekday by construction, so existing rows render exactly
+    # the same as before this change.
+    weekday_bit = 1 << page.iso_date.weekday()
     render_items = [
         RenderItem(
             label=item.label,
             position_index=item.position_index,
         )
         for item in template.items
-        if item.is_active
+        if item.is_active and (item.weekdays_mask & weekday_bit) != 0
     ]
 
     # M6 / ADR-032 — router owns QR orchestration. Build the payload,
@@ -611,17 +622,32 @@ async def render_page(
     # "merge into existing dict" debate; we picked replacement for
     # forward simplicity.
     try:
+        # ROI emission MUST mirror the render filter — an item that
+        # was not rendered onto this page has no checkbox geometry to
+        # report. We use the same ``weekdays_mask & weekday_bit`` test
+        # the render comprehension above used, so every RoiInputItem
+        # corresponds to an actually-printed cell on this page. Items
+        # filtered out by weekday keep their previous ``roi_config``
+        # value (the bbox from the last day they DID render); we
+        # don't write a new value for an item that wasn't on this
+        # page's PDF.
         roi_inputs = [
             RoiInputItem(
                 template_item_id=item.id,
                 position_index=item.position_index,
             )
             for item in template.items
-            if item.is_active
+            if item.is_active and (item.weekdays_mask & weekday_bit) != 0
         ]
         roi_map = compute_roi_map(items=roi_inputs, paper_size=template.paper_size)
-        # Index the active items by id once so the inner loop is O(1).
-        items_by_id = {item.id: item for item in template.items if item.is_active}
+        # Index the rendered items by id once so the inner loop is
+        # O(1). Same filter as the comprehension that built
+        # ``roi_inputs`` so the lookup never misses on a real bbox.
+        items_by_id = {
+            item.id: item
+            for item in template.items
+            if item.is_active and (item.weekdays_mask & weekday_bit) != 0
+        }
         for tpl_item_id_str, bbox in roi_map.items():
             tpl_item = items_by_id.get(UUID(tpl_item_id_str))
             if tpl_item is None:

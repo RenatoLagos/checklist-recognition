@@ -884,3 +884,225 @@ async def test_render_invalid_variant_returns_422(
     assert response.status_code == 422
     # Renderer was never called — schema validation rejected the payload.
     assert mock_render["calls"] == []
+
+
+# ---------------------------------------------------------------------------
+# POST /render — per-item weekdays_mask filter (post-M10 follow-up)
+# ---------------------------------------------------------------------------
+#
+# The render endpoint must filter ``template.items`` by the page's
+# weekday before threading the list into ``RenderItem``. The bit
+# convention is bit 0 = Monday … bit 6 = Sunday — same as Python's
+# ``datetime.date.weekday()`` so a single ``1 << page.iso_date.weekday()``
+# produces the AND-test bit. Items with the legacy default ``127``
+# (all bits set) match every weekday, preserving existing behavior.
+
+
+def _patch_template_item_mask(
+    db_session: Any,
+    *,
+    item_id: str,
+    mask: int,
+) -> Any:
+    """Helper: update ``template_items.weekdays_mask`` via raw SQL.
+
+    The Pydantic ``TemplateItemUpdate`` schema accepts the field, but
+    the existing /api/v1/templates/{id}/items endpoints PATCH path
+    is fully covered by ``test_template_items_crud.py``. These render
+    tests write the mask via SQL UPDATE so they stay focused on the
+    render filter behavior — the wire-level contract is exercised
+    elsewhere.
+    """
+
+    from sqlalchemy import text as _sql_text
+
+    return db_session.execute(
+        _sql_text(
+            "UPDATE template_items SET weekdays_mask = :m WHERE id = :i"
+        ),
+        {"m": mask, "i": item_id},
+    )
+
+
+@pytest.mark.asyncio
+async def test_render_filters_items_by_weekday(
+    client: AsyncClient,
+    mock_render: dict[str, Any],
+    db_session: AsyncSession,
+) -> None:
+    """Items whose ``weekdays_mask`` excludes the page's weekday are dropped.
+
+    Seed three items on a template with masks targeting different
+    days: Mon-only (1), Wed-only (4), all-days (127). Render a page
+    whose ``iso_date`` is a Monday — only the Mon-only and the all-days
+    items should land in the renderer's ``items`` list.
+    """
+
+    tpl = await _create_template(client)
+    item_mon = await _create_template_item(client, tpl["id"], label="Mon-only")
+    item_wed = await _create_template_item(client, tpl["id"], label="Wed-only")
+    item_all = await _create_template_item(client, tpl["id"], label="All-days")
+
+    # Bit 0 (Monday) = 1, bit 2 (Wednesday) = 4, all-days = 127.
+    await _patch_template_item_mask(db_session, item_id=item_mon["id"], mask=1)
+    await _patch_template_item_mask(db_session, item_id=item_wed["id"], mask=4)
+    # ``item_all`` keeps its default 127 — no UPDATE needed; the
+    # column-default fired at INSERT time.
+    await db_session.commit()
+
+    ch = await _create_challenge(client)
+    # 2026-01-05 is a Monday (weekday=0).
+    page = await _create_page(
+        client,
+        ch["id"],
+        tpl["id"],
+        challenge_day=5,
+        iso_date="2026-01-05",
+        display_date="Lunes 05 de Enero",
+    )
+    # Sanity: confirm Python's calendar agrees the iso_date is Monday.
+    assert date.fromisoformat("2026-01-05").weekday() == 0
+
+    response = await client.post(f"/api/v1/pages/{page['id']}/render")
+
+    assert response.status_code == 200, response.text
+    # Inspect what the renderer was called with.
+    assert len(mock_render["calls"]) == 1
+    rendered_items = mock_render["calls"][0]["items"]
+    rendered_labels = {ri.label for ri in rendered_items}
+    # Mon-only (bit 0 set) AND All-days (every bit set) are rendered.
+    # Wed-only (only bit 2 set) is filtered out — bit 0 is 0 in mask=4.
+    assert rendered_labels == {"Mon-only", "All-days"}, (
+        f"Expected {{Mon-only, All-days}} on a Monday page; got "
+        f"{rendered_labels}"
+    )
+
+
+@pytest.mark.asyncio
+async def test_render_includes_all_items_when_mask_is_default(
+    client: AsyncClient,
+    mock_render: dict[str, Any],
+) -> None:
+    """Backward-compat: items left at the default ``127`` render every day.
+
+    A row that never touches ``weekdays_mask`` keeps the column-default
+    ``127`` (all bits set), which matches every weekday. The render
+    filter must be a strict no-op for those items regardless of the
+    page's calendar date.
+    """
+
+    tpl = await _create_template(client)
+    await _create_template_item(client, tpl["id"], label="alpha")
+    await _create_template_item(client, tpl["id"], label="beta")
+    await _create_template_item(client, tpl["id"], label="gamma")
+
+    ch = await _create_challenge(client)
+    # Pick an arbitrary mid-week day — Wednesday 2026-01-07 (weekday=2).
+    page = await _create_page(
+        client,
+        ch["id"],
+        tpl["id"],
+        challenge_day=7,
+        iso_date="2026-01-07",
+        display_date="Miércoles 07 de Enero",
+    )
+
+    response = await client.post(f"/api/v1/pages/{page['id']}/render")
+
+    assert response.status_code == 200, response.text
+    assert len(mock_render["calls"]) == 1
+    rendered_labels = {ri.label for ri in mock_render["calls"][0]["items"]}
+    # All three items were created with the default mask, so all three
+    # land on every page — no surprises.
+    assert rendered_labels == {"alpha", "beta", "gamma"}
+
+
+@pytest.mark.asyncio
+async def test_render_excludes_item_when_weekday_bit_unset(
+    client: AsyncClient,
+    mock_render: dict[str, Any],
+    db_session: AsyncSession,
+) -> None:
+    """Single-item negative case: a Tuesday-only item is dropped on a Monday page.
+
+    Pins the bit-test direction: ``weekdays_mask & weekday_bit`` MUST
+    return zero when the weekday bit is unset. A regression that
+    accidentally inverted the comparison would let every item leak
+    onto every page.
+    """
+
+    tpl = await _create_template(client)
+    item = await _create_template_item(client, tpl["id"], label="Tue-only")
+    # Tuesday is bit 1 → mask = 2.
+    await _patch_template_item_mask(db_session, item_id=item["id"], mask=2)
+    await db_session.commit()
+
+    ch = await _create_challenge(client)
+    # 2026-01-05 is a Monday (weekday=0); bit 0 is unset in mask=2,
+    # so the item must be filtered out.
+    page = await _create_page(
+        client,
+        ch["id"],
+        tpl["id"],
+        challenge_day=5,
+        iso_date="2026-01-05",
+        display_date="Lunes 05 de Enero",
+    )
+
+    response = await client.post(f"/api/v1/pages/{page['id']}/render")
+
+    assert response.status_code == 200, response.text
+    assert len(mock_render["calls"]) == 1
+    # Tuesday-only on a Monday page → empty items list.
+    assert mock_render["calls"][0]["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_render_uses_iso_date_weekday_not_today(
+    client: AsyncClient,
+    mock_render: dict[str, Any],
+    db_session: AsyncSession,
+) -> None:
+    """Defensive: the filter reads ``page.iso_date.weekday()``, not today's.
+
+    A page seeded with ``iso_date='2026-01-05'`` (a Monday) MUST
+    apply the Monday weekday bit even when the test runs on a
+    completely different calendar weekday. Without this guarantee,
+    a re-render of an older page could swap items in/out depending
+    on when the user re-rendered, which would silently break the
+    "what was on the printed page" invariant.
+    """
+
+    tpl = await _create_template(client)
+    item_mon = await _create_template_item(client, tpl["id"], label="Mon-bit")
+    item_sat = await _create_template_item(client, tpl["id"], label="Sat-bit")
+
+    # Monday = bit 0 (mask=1), Saturday = bit 5 (mask=32).
+    await _patch_template_item_mask(db_session, item_id=item_mon["id"], mask=1)
+    await _patch_template_item_mask(db_session, item_id=item_sat["id"], mask=32)
+    await db_session.commit()
+
+    ch = await _create_challenge(client)
+    # iso_date is a Monday regardless of when the test runs.
+    page = await _create_page(
+        client,
+        ch["id"],
+        tpl["id"],
+        challenge_day=5,
+        iso_date="2026-01-05",
+        display_date="Lunes 05 de Enero",
+    )
+
+    response = await client.post(f"/api/v1/pages/{page['id']}/render")
+
+    assert response.status_code == 200, response.text
+    assert len(mock_render["calls"]) == 1
+    rendered_labels = {ri.label for ri in mock_render["calls"][0]["items"]}
+    # The Monday-bit item lands; the Saturday-bit item does not —
+    # ``page.iso_date.weekday()`` is 0 (Monday) and bit 0 is unset
+    # in mask=32.
+    assert rendered_labels == {"Mon-bit"}, (
+        f"Expected only Mon-bit on a Monday-iso_date page; got "
+        f"{rendered_labels}. The filter must read iso_date.weekday(), "
+        f"not date.today().weekday()."
+    )

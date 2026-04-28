@@ -21,7 +21,7 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Boolean, ForeignKey, Index, Integer, String
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PgUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -50,6 +50,20 @@ class TemplateItem(Base, UUIDPrimaryKey, CreatedAtMixin):
         is_required: Reserved for future validation rules; unused in v1.
         is_active: Soft-delete flag; keeps the row around so
             ``item_results`` pointing at it stay valid.
+        weekdays_mask: 7-bit bitmask of weekdays the item should
+            recur on. Bit X is set when the item appears on a page
+            whose ``iso_date.weekday()`` equals X (so bit 0 = Monday,
+            bit 1 = Tuesday, …, bit 6 = Sunday — the same convention
+            Python's :meth:`datetime.date.weekday` uses). The default
+            ``127`` (``0b1111111``) means "every day", which is the
+            backwards-compatible behavior every legacy row picks up
+            via the migration's column-level default. The DB CHECK
+            ``ck_template_items_weekdays_mask`` (migration 0009)
+            bounds the value to ``[0, 127]``; the Pydantic ``ge=0,
+            le=127`` mirror enforces the same range at the wire
+            boundary. The render endpoint (router/pages.py) bit-tests
+            ``weekdays_mask & (1 << page.iso_date.weekday())`` to
+            decide whether the item lands on that page.
     """
 
     __tablename__ = "template_items"
@@ -88,6 +102,18 @@ class TemplateItem(Base, UUIDPrimaryKey, CreatedAtMixin):
         nullable=False,
         default=True,
         server_default="true",
+    )
+    # 7-bit bitmask: bit 0 = Monday … bit 6 = Sunday (matches
+    # ``datetime.date.weekday()`` directly). ``127`` (all bits set)
+    # is the legacy default — items recur on every day. The DB CHECK
+    # ``ck_template_items_weekdays_mask`` (migration 0009) bounds the
+    # value to ``[0, 127]``; the Pydantic ``Field(ge=0, le=127)``
+    # mirror enforces the same range at the wire boundary.
+    weekdays_mask: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=127,
+        server_default=text("127"),
     )
 
     template: Mapped["Template"] = relationship("Template", back_populates="items")

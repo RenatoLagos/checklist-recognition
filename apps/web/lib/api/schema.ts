@@ -2009,6 +2009,11 @@ export interface components {
              * @default false
              */
             is_required: boolean;
+            /**
+             * Weekdays Mask
+             * @default 127
+             */
+            weekdays_mask: number;
         };
         /**
          * TemplateItemRead
@@ -2053,6 +2058,8 @@ export interface components {
             is_required: boolean;
             /** Is Active */
             is_active: boolean;
+            /** Weekdays Mask */
+            weekdays_mask: number;
         };
         /**
          * TemplateItemReorderEntry
@@ -2144,6 +2151,8 @@ export interface components {
             is_required?: boolean | null;
             /** Is Active */
             is_active?: boolean | null;
+            /** Weekdays Mask */
+            weekdays_mask?: number | null;
         };
         /**
          * TemplateRead

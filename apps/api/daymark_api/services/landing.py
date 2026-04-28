@@ -941,7 +941,11 @@ def _aggregate_day_counts(
                 continue
 
             checked_count = sum(1 for ir in page.item_results if ir.value_bool)
-            total_count = sum(1 for ti in page.template.items if ti.is_active)
+            # Same snapshot rule as _build_day_percents: page.item_results is
+            # the per-render snapshot, page.template.items is the live state.
+            # With weekday-mask filtering on items, the live state can diverge
+            # from what was actually rendered for this iso_date.
+            total_count = len(page.item_results)
 
             existing = counts.get(page.iso_date)
             if existing is None:

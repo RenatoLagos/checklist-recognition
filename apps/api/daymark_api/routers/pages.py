@@ -81,23 +81,32 @@ Invariants every handler enforces:
 
 from __future__ import annotations
 
+import io
 import logging
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import cast
 from uuid import UUID
 
 from daymark_pdf_engine import (
+    PDF_VARIANTS,
+    PdfVariant,
     RenderItem,
     RoiInputItem,
+    build_context,
     build_qr_payload,
     compute_roi_map,
     encode_qr_png,
+    html_to_pdf_bytes,
     qr_data_uri,
+    render_html,
     render_page_to_path,
 )
-from fastapi import APIRouter, Body, Depends, HTTPException, Response, status
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
+from fastapi.responses import FileResponse, StreamingResponse
+from pypdf import PdfReader, PdfWriter
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -943,6 +952,273 @@ async def download_page_pdf(
         path=expected,
         media_type="application/pdf",
         headers={"Content-Disposition": f'inline; filename="{page.id}.pdf"'},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Bulk PDF bundle (M11 follow-up — "Download all" button)
+# ---------------------------------------------------------------------------
+
+# Bare-minimum slug for the Content-Disposition filename. We intentionally
+# DO NOT lean on python-slugify here — the only goal is "ASCII-safe, no
+# spaces, no header-quote-breaking characters". The regex strips anything
+# that isn't ``[A-Za-z0-9_-]`` and collapses repeats, then trims hyphens
+# off the ends so a leading/trailing space in the challenge name doesn't
+# leak into the filename.
+_FILENAME_FALLBACK = "challenge"
+
+
+def _slugify_for_filename(name: str) -> str:
+    """Return ``name`` reduced to a header-safe filename slug.
+
+    Drops non-ASCII / non-alphanumeric characters, collapses internal
+    runs of ``-``, and lowercases. Empty results fall back to a
+    deterministic ``"challenge"`` so the ``Content-Disposition``
+    header always carries a non-empty filename.
+    """
+
+    # ``NFKD`` would strip accents, but accented chars come from user
+    # input we don't control — falling back to "drop non-ASCII" via the
+    # regex below is simpler and equally good for a download filename.
+    cleaned = re.sub(r"[^A-Za-z0-9]+", "-", name).strip("-").lower()
+    if not cleaned:
+        return _FILENAME_FALLBACK
+    # Cap length so a 4KB challenge name doesn't blow up the header.
+    return cleaned[:80]
+
+
+@challenges_pages_router.get(
+    "/{challenge_id}/pdf-bundle",
+    summary="Stream a single PDF concatenating every page in the challenge.",
+)
+async def download_challenge_pdf_bundle(
+    challenge_id: UUID,
+    pdf_variant: str = Query(
+        ...,
+        description=(
+            "Closed-set PDF design variant to render every page with. "
+            "Accepts default | corporate | elegant; the choice OVERRIDES "
+            "each template's persisted preference for this bundle (the "
+            "render is ephemeral and does NOT persist anything)."
+        ),
+    ),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> StreamingResponse:
+    """Render every page in ``challenge_id`` and stream a single concatenated PDF.
+
+    M11 follow-up. The "Download all" button on the challenge pages page
+    hits this endpoint with the variant the user picked in the same
+    :class:`PdfVariantPickerDialog` modal that drives the single-page
+    render flow.
+
+    Behavior contract:
+
+    1. **User-scoping.** :func:`_fetch_challenge_or_404` enforces
+       cross-user 404 BEFORE we touch the renderer — no leaked render
+       work for a challenge the caller can't see.
+    2. **Variant validation.** ``pdf_variant`` is a Query param so the
+       browser can hit this endpoint with a one-shot ``window.open``
+       URL (no JSON body wiring needed). We runtime-check it against
+       the closed :data:`PDF_VARIANTS` set; an unknown value returns
+       422 to mirror the schema-level validator on the single-page
+       render endpoint.
+    3. **No-pages → 404.** A challenge with zero instantiated pages
+       has nothing to bundle. Returning an empty PDF would surprise
+       the user; surface a 404 with an actionable detail string the
+       FE can map back to a toast.
+    4. **In-memory render + concatenate.** Each page goes through the
+       same ``build_context`` → ``render_html`` → ``html_to_pdf_bytes``
+       chain the per-page render endpoint uses, but we DO NOT call
+       :func:`render_page_to_path` because:
+         (a) we don't want to touch ``PDF_ROOT`` or trample the per-page
+             persisted file when the bundle uses a different variant,
+         (b) bytes-only is cheaper for a 30/60/120-page bundle (no
+             temp + rename + read-back), and
+         (c) ``pypdf.PdfWriter.append`` accepts a ``BytesIO`` directly.
+       The bundle is purely ephemeral — no DB column moves on the page
+       row, ``rendered_at`` does NOT bump.
+    5. **Streaming response.** ``StreamingResponse(BytesIO)`` lets
+       Starlette stream the bytes back without copying. The
+       ``Content-Disposition: attachment`` header forces the browser
+       to save (vs. inline-preview, which is the single-page contract)
+       — for a multi-page bundle, "save to disk" is the expected UX.
+
+    Performance note: in-memory concatenation is bounded — 120 pages
+    at ~30KB each is ~3.6MB, comfortably inside any reasonable HTTP
+    response size. Adding chunked / streaming concatenation now would
+    be premature.
+
+    Parameters:
+        challenge_id: UUIDv7 of the challenge to bundle.
+        pdf_variant: Required Query param. Must be in
+            :data:`PDF_VARIANTS`. Applied to EVERY page in the bundle.
+        current_user: Auth-resolved :class:`User`.
+        session: Request-scoped :class:`AsyncSession`. Read-only.
+
+    Returns:
+        :class:`StreamingResponse` with ``application/pdf`` and a
+        ``Content-Disposition: attachment; filename="..."`` header
+        derived from the challenge's slugified name.
+
+    Raises:
+        HTTPException: 422 when ``pdf_variant`` is not a valid variant.
+        NotFoundError: 404 when the challenge is missing / cross-user,
+            or has no instantiated pages.
+        RenderError: 500 when any page render fails — the partial
+            bundle bytes are discarded and the client gets the same
+            uniform error shape the single-page render endpoint uses.
+    """
+
+    # 422: variant validation BEFORE we hit the DB. Use the canonical
+    # tuple from pdf_engine so this endpoint never drifts from the
+    # single-page render endpoint's accepted set.
+    if pdf_variant not in PDF_VARIANTS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"pdf_variant={pdf_variant!r} is not one of "
+                f"{list(PDF_VARIANTS)}"
+            ),
+        )
+
+    # 404: cross-user / missing challenge.
+    challenge = await _fetch_challenge_or_404(session, current_user, challenge_id)
+
+    # Load every page for the challenge, ordered by challenge_day ASC
+    # (UUIDv7 desc tie-break for determinism — same convention as
+    # ``list_challenge_pages``). Eager-load nothing else; we'll fetch
+    # the templates next so a single SELECT IN covers them all instead
+    # of N+1 lazy loads.
+    pages_stmt = (
+        page_scoped_select(PageInstance, current_user)
+        .where(PageInstance.challenge_id == challenge_id)
+        .order_by(PageInstance.challenge_day.asc(), PageInstance.id.desc())
+    )
+    pages_result = await session.execute(pages_stmt)
+    pages = pages_result.scalars().unique().all()
+
+    if not pages:
+        # 404 with a specific detail so the FE can decide whether to
+        # toast or no-op (the button is disabled when pages.length===0
+        # already, so this is a "raced delete after the click" guard).
+        raise NotFoundError("Challenge has no pages to bundle")
+
+    # Single SELECT IN over the unique template_id set. Eager-load
+    # ``items`` so the per-page render below doesn't hit the DB N more
+    # times. ``user_scoped_select`` already pins the templates to the
+    # current user — cross-user template_ids would have been rejected
+    # at page-create time but the scoped select is the belt-and-braces
+    # rule across this codebase.
+    template_ids = {page.template_id for page in pages}
+    templates_stmt = (
+        user_scoped_select(Template, current_user)
+        .where(Template.id.in_(template_ids))
+        .options(selectinload(Template.items))
+    )
+    templates_result = await session.execute(templates_stmt)
+    templates_by_id: dict[UUID, Template] = {
+        tpl.id: tpl for tpl in templates_result.scalars().unique().all()
+    }
+
+    # Concatenation: pypdf's PdfWriter accepts BytesIO via .append() and
+    # emits a single concatenated stream on .write(). We hold every
+    # per-page bytestream alive for the duration of the writer because
+    # PdfReader does NOT eagerly copy the underlying buffer — it reads
+    # lazily on .write(). Closing or freeing the BytesIO before the
+    # writer is .write()n would corrupt the bundle.
+    writer = PdfWriter()
+    leg_streams: list[io.BytesIO] = []  # keep-alive list
+
+    # Cast for the renderer signature. ``pdf_variant`` already passed
+    # the closed-set check above, so the cast is sound; the renderer
+    # also runtime-validates against PDF_VARIANTS (defense in depth).
+    chosen_variant = cast(PdfVariant, pdf_variant)
+
+    for page in pages:
+        template = templates_by_id.get(page.template_id)
+        if template is None:
+            # Defensive — every page row has a non-null FK to a template
+            # the user owns, so this branch is unreachable in practice.
+            # Treat it as a missing template (404 surface) rather than a
+            # 500 because it's still a "you can't see this resource"
+            # condition.
+            logger.warning(
+                "Bundle skipped: template %s missing for page %s in "
+                "challenge %s",
+                page.template_id,
+                page.id,
+                challenge_id,
+            )
+            raise NotFoundError("Template not found")
+
+        # Mirror the single-page render endpoint:
+        #   - per-item weekday filter via the bitmask convention,
+        #   - QR payload + PNG + data URI orchestration,
+        # so the bundle's pages are byte-identical to what
+        # ``POST /pages/{id}/render`` would produce with this variant.
+        weekday_bit = 1 << page.iso_date.weekday()
+        render_items = [
+            RenderItem(label=item.label, position_index=item.position_index)
+            for item in template.items
+            if item.is_active and (item.weekdays_mask & weekday_bit) != 0
+        ]
+        qr_payload = build_qr_payload(
+            page_id=page.id,
+            challenge_day=page.challenge_day,
+        )
+        qr_png = encode_qr_png(qr_payload)
+        data_uri = qr_data_uri(qr_png)
+
+        try:
+            context = build_context(
+                template_title=template.title,
+                template_subtitle=template.subtitle,
+                template_language=template.language,
+                paper_size=template.paper_size,
+                items=render_items,
+                challenge_day=page.challenge_day,
+                challenge_total=page.challenge_total,
+                iso_date=page.iso_date,
+                display_date=page.display_date,
+                qr_data_uri=data_uri,
+            )
+            html = render_html(context, variant=chosen_variant)
+            pdf_bytes = html_to_pdf_bytes(html, template.paper_size)
+        except Exception as exc:  # noqa: BLE001 — renderer has no typed base
+            logger.exception(
+                "PDF bundle render failed for challenge_id=%s page_id=%s",
+                challenge_id,
+                page.id,
+            )
+            # Drop everything we held onto so the writer doesn't try to
+            # serialize a half-built bundle.
+            for stream in leg_streams:
+                stream.close()
+            raise RenderError() from exc
+
+        leg = io.BytesIO(pdf_bytes)
+        leg_streams.append(leg)
+        # ``append`` consumes the entire reader; pypdf is happy with
+        # BytesIO as long as the underlying buffer outlives the writer
+        # (we keep ``leg_streams`` alive until the writer finishes).
+        writer.append(PdfReader(leg))
+
+    # Serialize the concatenated bundle into a fresh BytesIO. After
+    # this point the per-page legs can be discarded — but Python's GC
+    # will sweep them on function exit anyway, so we don't bother
+    # closing them explicitly here.
+    bundle_buffer = io.BytesIO()
+    writer.write(bundle_buffer)
+    bundle_buffer.seek(0)
+
+    filename = f"{_slugify_for_filename(challenge.name)}-bundle.pdf"
+    return StreamingResponse(
+        bundle_buffer,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
     )
 
 

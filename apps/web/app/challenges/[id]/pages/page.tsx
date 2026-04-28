@@ -25,6 +25,7 @@ import { AlertCircle } from 'lucide-react';
 import { AutoGeneratePagesDialog } from '@/components/pages/AutoGeneratePagesDialog';
 import { CreatePageDialog } from '@/components/pages/CreatePageDialog';
 import { PageCard } from '@/components/pages/PageCard';
+import { PdfBundleDownloadButton } from '@/components/pages/PdfBundleDownloadButton';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { useChallenge } from '@/lib/api/hooks/useChallenge';
@@ -193,6 +194,19 @@ export default function ChallengePagesListPage() {
           <Button asChild variant="outline">
             <Link href={`/challenges/${challengeId}`}>Back</Link>
           </Button>
+          {/*
+            "Download all" wires GET /challenges/{id}/pdf-bundle. The
+            picker reuses the same PdfVariantPickerDialog the per-page
+            "Generate PDF" flow uses — three card-style thumbnails for
+            the design variants, one click → bulk render + concatenate
+            + browser save. Disabled when no pages exist (the server
+            would 404 anyway, but the disabled state communicates the
+            empty-challenge case without making the user click first).
+          */}
+          <PdfBundleDownloadButton
+            challengeId={challengeId}
+            pageCount={sortedPages.length}
+          />
           <AutoGeneratePagesDialog
             challengeId={challengeId}
             unusedDays={unusedDays}

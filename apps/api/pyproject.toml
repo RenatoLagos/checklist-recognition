@@ -35,6 +35,12 @@ dependencies = [
     # RESOLVE so the API container can ``import daymark_scan_engine``;
     # internals are filled in Phase 2.
     "daymark-scan-engine",
+    # M11 follow-up — concatenate per-page rendered PDFs into a single
+    # download bundle on ``GET /challenges/{id}/pdf-bundle``. pypdf is a
+    # pure-Python lib (no system deps); we use ``PdfWriter.append`` to
+    # stitch together in-memory ``BytesIO`` streams from the renderer
+    # without ever touching disk for the per-page leg of the bundle.
+    "pypdf>=5.0.0,<6.0.0",
 ]
 
 [project.optional-dependencies]

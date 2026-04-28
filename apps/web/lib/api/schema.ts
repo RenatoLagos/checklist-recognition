@@ -724,6 +724,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/challenges/{challenge_id}/pdf-bundle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream a single PDF concatenating every page in the challenge.
+         * @description Render every page in ``challenge_id`` and stream a single concatenated PDF.
+         *
+         *     M11 follow-up. The "Download all" button on the challenge pages page
+         *     hits this endpoint with the variant the user picked in the same
+         *     :class:`PdfVariantPickerDialog` modal that drives the single-page
+         *     render flow.
+         *
+         *     Behavior contract:
+         *
+         *     1. **User-scoping.** :func:`_fetch_challenge_or_404` enforces
+         *        cross-user 404 BEFORE we touch the renderer — no leaked render
+         *        work for a challenge the caller can't see.
+         *     2. **Variant validation.** ``pdf_variant`` is a Query param so the
+         *        browser can hit this endpoint with a one-shot ``window.open``
+         *        URL (no JSON body wiring needed). We runtime-check it against
+         *        the closed :data:`PDF_VARIANTS` set; an unknown value returns
+         *        422 to mirror the schema-level validator on the single-page
+         *        render endpoint.
+         *     3. **No-pages → 404.** A challenge with zero instantiated pages
+         *        has nothing to bundle. Returning an empty PDF would surprise
+         *        the user; surface a 404 with an actionable detail string the
+         *        FE can map back to a toast.
+         *     4. **In-memory render + concatenate.** Each page goes through the
+         *        same ``build_context`` → ``render_html`` → ``html_to_pdf_bytes``
+         *        chain the per-page render endpoint uses, but we DO NOT call
+         *        :func:`render_page_to_path` because:
+         *          (a) we don't want to touch ``PDF_ROOT`` or trample the per-page
+         *              persisted file when the bundle uses a different variant,
+         *          (b) bytes-only is cheaper for a 30/60/120-page bundle (no
+         *              temp + rename + read-back), and
+         *          (c) ``pypdf.PdfWriter.append`` accepts a ``BytesIO`` directly.
+         *        The bundle is purely ephemeral — no DB column moves on the page
+         *        row, ``rendered_at`` does NOT bump.
+         *     5. **Streaming response.** ``StreamingResponse(BytesIO)`` lets
+         *        Starlette stream the bytes back without copying. The
+         *        ``Content-Disposition: attachment`` header forces the browser
+         *        to save (vs. inline-preview, which is the single-page contract)
+         *        — for a multi-page bundle, "save to disk" is the expected UX.
+         *
+         *     Performance note: in-memory concatenation is bounded — 120 pages
+         *     at ~30KB each is ~3.6MB, comfortably inside any reasonable HTTP
+         *     response size. Adding chunked / streaming concatenation now would
+         *     be premature.
+         *
+         *     Parameters:
+         *         challenge_id: UUIDv7 of the challenge to bundle.
+         *         pdf_variant: Required Query param. Must be in
+         *             :data:`PDF_VARIANTS`. Applied to EVERY page in the bundle.
+         *         current_user: Auth-resolved :class:`User`.
+         *         session: Request-scoped :class:`AsyncSession`. Read-only.
+         *
+         *     Returns:
+         *         :class:`StreamingResponse` with ``application/pdf`` and a
+         *         ``Content-Disposition: attachment; filename="..."`` header
+         *         derived from the challenge's slugified name.
+         *
+         *     Raises:
+         *         HTTPException: 422 when ``pdf_variant`` is not a valid variant.
+         *         NotFoundError: 404 when the challenge is missing / cross-user,
+         *             or has no instantiated pages.
+         *         RenderError: 500 when any page render fails — the partial
+         *             bundle bytes are discarded and the client gets the same
+         *             uniform error shape the single-page render endpoint uses.
+         */
+        get: operations["download_challenge_pdf_bundle_api_v1_challenges__challenge_id__pdf_bundle_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pages/{page_id}": {
         parameters: {
             query?: never;
@@ -3008,6 +3090,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageAutoGenerateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_challenge_pdf_bundle_api_v1_challenges__challenge_id__pdf_bundle_get: {
+        parameters: {
+            query: {
+                /** @description Closed-set PDF design variant to render every page with. Accepts default | corporate | elegant; the choice OVERRIDES each template's persisted preference for this bundle (the render is ephemeral and does NOT persist anything). */
+                pdf_variant: string;
+            };
+            header?: never;
+            path: {
+                challenge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

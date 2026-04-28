@@ -41,6 +41,12 @@ dependencies = [
     # stitch together in-memory ``BytesIO`` streams from the renderer
     # without ever touching disk for the per-page leg of the bundle.
     "pypdf>=5.0.0,<6.0.0",
+    # Used by ``apps/api/scripts/regenerate_pdf_previews.py`` to convert
+    # the rendered PDF first page into a PNG thumbnail for the variant
+    # picker dialog. pypdfium2 bundles its own PDFium binary — no system
+    # deps, no apt install. Script-only runtime dep; the production API
+    # never imports it.
+    "pypdfium2>=4.30.0,<5.0.0",
 ]
 
 [project.optional-dependencies]

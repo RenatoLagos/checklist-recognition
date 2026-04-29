@@ -29,7 +29,10 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { useUploadScan } from '@/lib/api/hooks/useScanMutations';
+import {
+  translateUploadError,
+  useUploadScan,
+} from '@/lib/api/hooks/useScanMutations';
 
 type Props = {
   /** Forwarded for the eventual server-derived URL (currently unused —
@@ -108,10 +111,28 @@ export function ScanUpload({ onUploaded }: Props) {
         </p>
       ) : (
         <p className="text-xs text-muted-foreground">
-          Apuntá la cámara a toda la página, sin reflejos. Asegurate de que el
-          código QR se vea entero.
+          Apuntá la cámara a toda la página, sin reflejos. La foto debe ser
+          JPG o PNG y mostrar el código QR entero.
         </p>
       )}
+
+      {/*
+        Inline error pane — sonner toasts disappear after a few seconds, so
+        a user who looks away misses the feedback. Render the same message
+        here too so the error is visible until the next pick.
+      */}
+      {upload.isError && upload.error ? (
+        <div
+          role="alert"
+          data-testid="scan-upload-error"
+          className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
+        >
+          <p className="font-medium">No se pudo subir la foto</p>
+          <p className="mt-1 text-xs">
+            {translateUploadError(upload.error.message)}
+          </p>
+        </div>
+      ) : null}
     </div>
   );
 }

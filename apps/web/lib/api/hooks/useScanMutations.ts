@@ -59,6 +59,23 @@ export type UploadScanVariables = {
 };
 
 /**
+ * Translate the raw backend error tokens that POST /api/v1/scans emits
+ * (``detail: "unsupported_media_type"`` etc.) into copy a user can act on.
+ * Exported so the inline error pane in ScanUpload can reuse the same
+ * string the toast shows — single source of truth.
+ */
+export function translateUploadError(message: string): string {
+  switch (message) {
+    case 'unsupported_media_type':
+      return 'Formato no soportado. La foto debe ser JPG o PNG.';
+    case 'payload_too_large':
+      return 'La foto es demasiado grande. Tomala de nuevo a menor resolución (o sacala con menos detalle).';
+    default:
+      return message;
+  }
+}
+
+/**
  * POST /api/v1/scans — multipart upload.
  *
  * Returns the freshly-created `scan_id` on 202 so the caller can transition
@@ -116,8 +133,11 @@ export function useUploadScan() {
     },
     onError: (error) => {
       // 413 / 415 / 422 / 500 all land here. No cache mutation — the
-      // server row hasn't moved.
-      toast.error(error.message);
+      // server row hasn't moved. We translate the raw backend tokens
+      // (e.g. ``unsupported_media_type``) into Rioplatense copy so the
+      // toast is actionable. Anything we don't recognize falls through
+      // verbatim.
+      toast.error(translateUploadError(error.message));
     },
   });
 }

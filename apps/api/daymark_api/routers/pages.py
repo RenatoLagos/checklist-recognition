@@ -939,16 +939,61 @@ async def download_page_pdf(
 
     if not expected.exists():
         # The row says we rendered but the file is gone from disk — a
-        # user manually deleted it, or a volume blew away. Report 404
-        # with no path (spec path-traversal-safety-b "Log but do not
-        # leak absolute paths"). Log with the path so operators can
-        # investigate.
+        # user manually deleted it, a volume was reset (the WSL2 docker
+        # bind-mount-stale gotcha), or the on-disk dir was cleaned by
+        # ops. Self-heal: re-render from the page's persisted data and
+        # write the bytes back at the expected path, then fall through
+        # to the FileResponse below. Log so operators can still
+        # investigate the underlying cause (spec path-traversal-safety-b
+        # "Log but do not leak absolute paths" — the path goes to logs
+        # only, never the response).
         logger.warning(
-            "PDF file missing on disk for page_id=%s path=%s",
+            "PDF file missing on disk for page_id=%s path=%s — auto-rerendering",
             page.id,
             expected,
         )
-        raise NotFoundError("PDF file missing on disk")
+
+        template = await _fetch_template_for_render(
+            session, current_user, page.template_id,
+        )
+        chosen_variant = cast(PdfVariant, template.pdf_variant or "default")
+
+        weekday_bit = 1 << page.iso_date.weekday()
+        render_items = [
+            RenderItem(label=item.label, position_index=item.position_index)
+            for item in template.items
+            if item.is_active and (item.weekdays_mask & weekday_bit) != 0
+        ]
+        qr_payload = build_qr_payload(
+            page_id=page.id,
+            challenge_day=page.challenge_day,
+        )
+        qr_png = encode_qr_png(qr_payload)
+        data_uri = qr_data_uri(qr_png)
+
+        try:
+            await asyncio.to_thread(
+                render_page_to_path,
+                page_id=page.id,
+                pdf_root=PDF_ROOT,
+                variant=chosen_variant,
+                template_title=template.title,
+                template_subtitle=template.subtitle,
+                template_language=template.language,
+                paper_size=template.paper_size,
+                items=render_items,
+                challenge_day=page.challenge_day,
+                challenge_total=page.challenge_total,
+                iso_date=page.iso_date,
+                display_date=format_page_date_title(page.iso_date),
+                qr_data_uri=data_uri,
+            )
+        except Exception as exc:  # noqa: BLE001 — renderer has no typed base
+            logger.exception(
+                "Auto-rerender failed for page_id=%s",
+                page.id,
+            )
+            raise NotFoundError("PDF file missing on disk") from exc
 
     return FileResponse(
         path=expected,

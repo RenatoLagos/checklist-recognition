@@ -415,11 +415,19 @@ async def test_get_pdf_before_render_returns_404(
 
 
 @pytest.mark.asyncio
-async def test_get_pdf_when_file_missing_on_disk_returns_404(
+async def test_get_pdf_when_file_missing_on_disk_auto_rerenders(
     client: AsyncClient,
     mock_render: dict[str, Any],
 ) -> None:
-    """Row says rendered, but file is gone → 404 (not 500, no path leaked)."""
+    """Row says rendered, but file is gone → auto-rerender + serve.
+
+    Self-heals the WSL2 docker-bind-mount-stale gotcha and any other
+    case where the disk file disappears (manual delete, volume reset,
+    cleanup script). The DB still carries everything we need to
+    regenerate the PDF; we re-render on demand and stream it back
+    instead of surfacing a 404 the user can't recover from on their
+    own.
+    """
 
     tpl = await _create_template(client)
     ch = await _create_challenge(client)
@@ -427,17 +435,24 @@ async def test_get_pdf_when_file_missing_on_disk_returns_404(
 
     render_response = await client.post(f"/api/v1/pages/{page['id']}/render")
     assert render_response.status_code == 200
+    assert len(mock_render["calls"]) == 1
 
-    # Nuke the file from disk — simulates manual delete or volume wipe.
-    (mock_render["pdf_root"] / f"{page['id']}.pdf").unlink()
+    # Nuke the file from disk — simulates manual delete, volume wipe,
+    # or a stale bind mount that lost track of the host directory.
+    target = mock_render["pdf_root"] / f"{page['id']}.pdf"
+    target.unlink()
+    assert not target.exists()
 
     response = await client.get(f"/api/v1/pages/{page['id']}/pdf")
-    assert response.status_code == 404
-    body = response.json()
-    assert body["detail"] == "PDF file missing on disk"
-    # Error body MUST NOT leak absolute paths (spec path-traversal-safety-b).
-    assert "/app/data/" not in response.text
-    assert not re.search(r"/tmp/[^\"]+", response.text)
+    # Auto-rerender succeeded → 200 with the regenerated PDF stream.
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.content.startswith(b"%PDF-")
+
+    # The renderer was called a SECOND time — proof of the self-heal.
+    assert len(mock_render["calls"]) == 2
+    # And the file is back on disk for the next caller.
+    assert target.exists()
 
 
 @pytest.mark.asyncio

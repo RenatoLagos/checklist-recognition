@@ -36,17 +36,20 @@ def test_layout_singleton_is_page_layout_instance() -> None:
     assert isinstance(LAYOUT, PageLayout)
 
 
-def test_layout_phase3_values() -> None:
-    """Phase 3 polish: bigger labels (12pt) + correct row height (10mm).
+def test_layout_path_b_values() -> None:
+    """Path B (scan-friendly redesign): bigger checkbox + roomier rows.
 
-    Phase 1 baseline: checkbox 4.5mm, row 7.5mm, items_heading 7.5mm.
-    Phase 2 bump: checkbox 5.0mm, row 9.0mm, items_heading 2.0mm.
-    Phase 3 fix: row_height 9.0 → 10.0 — Phase 2's 9mm understated the
-    physical row by ~1mm (5mm checkbox + 5mm padding = 10mm), causing
-    ROI bbox y values to drift below the actual checkbox by ~1mm × N
-    at row N. With label bumped to 12pt + line-height 1.2 ≈ 5.08mm,
-    label-side and checkbox-side both ≈ 10mm — row height now matches
-    physical reality.
+    History:
+      Phase 1: checkbox 4.5mm, row 7.5mm, items_heading 7.5mm.
+      Phase 2: checkbox 5.0mm, row 9.0mm, items_heading 2.0mm.
+      Phase 3: row 9.0 → 10.0 to align ROI bbox y values with the
+        rendered row height (5mm checkbox + 5mm padding ≈ 10mm).
+      Path B (this rev): checkbox 5.0 → 15.0mm, row 10.0 → 24.0mm,
+        items_heading 2.0 → 8.0mm. The user looked at a printed page and
+        called the old layout hard to mark — bigger boxes + more
+        breathing room is easier for a pencil X AND for the VLM to
+        crop reliably. Margins stay at 18/16 (already exceed the
+        spec-locked ≥10mm minimum on every side).
 
     A failing assertion here is the canary for the next visual-style
     bump — updating the expected value is intentional and pairs with
@@ -57,12 +60,20 @@ def test_layout_phase3_values() -> None:
     assert LAYOUT.margin_bottom_mm == 18.0
     assert LAYOUT.margin_left_mm == 16.0
     assert LAYOUT.margin_right_mm == 16.0
+    # Path B: every margin must be ≥ 10mm (spec-locked minimum).
+    assert LAYOUT.margin_top_mm >= 10.0
+    assert LAYOUT.margin_bottom_mm >= 10.0
+    assert LAYOUT.margin_left_mm >= 10.0
+    assert LAYOUT.margin_right_mm >= 10.0
     assert LAYOUT.header_height_mm == 30.0
     assert LAYOUT.qr_size_mm == 30.0
     assert LAYOUT.meta_height_mm == 23.0
-    assert LAYOUT.items_heading_height_mm == 2.0
-    assert LAYOUT.item_row_height_mm == 10.0
-    assert LAYOUT.checkbox_size_mm == 5.0
+    # Path B: ≥ 8mm gap between bottom of header (Day N + date) and
+    # first item row.
+    assert LAYOUT.items_heading_height_mm == 8.0
+    assert LAYOUT.items_heading_height_mm >= 8.0
+    assert LAYOUT.item_row_height_mm == 24.0
+    assert LAYOUT.checkbox_size_mm == 15.0
 
 
 def _ctx() -> dict[str, object]:

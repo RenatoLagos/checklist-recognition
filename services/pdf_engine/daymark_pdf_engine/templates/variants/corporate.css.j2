@@ -1,22 +1,24 @@
 {#-
 Corporate variant — formal, business-look.
 
-Decorative deltas vs default:
+Decorative deltas vs default (Path B redesign):
 - Navy #1e3a5f accent throughout (replacing teal #1f4e5f)
 - Title gets a navy underline rule (corporate report look)
 - Subtitle is straight (NOT italic) — straight typography reads formal
 - Day-of-total lives inside a tinted band: #f0f4f8 background +
   navy left rule, block-level full-row width
 - Dates collapse to a single right-aligned line + small ISO under it
-- Items use zebra striping (.item:nth-child(even)) — no per-row dividers
-- Item rows get padding-left/right to host the zebra background
-  (vertical padding stays 2.5mm to preserve row height, see _base.css.j2)
-- Checkbox is square (no border-radius) and heavier (1pt, navy)
+- Items use zebra striping (.item:nth-child(even)) instead of the
+  base 1pt row divider — corporate's visual separator is the band.
+- Item rows get decorative padding-left/right + counter-margin to
+  extend the zebra background to the items column edges.
 - Footer carries a heavier navy top rule + uppercase navy text
 
-GEOMETRY LOCK: padding-top/padding-bottom on .item stays at 2.5mm
-inherited from the base. We override ONLY padding-left/right + the
-margin-trick to extend the zebra stripe to the row edges.
+GEOMETRY LOCK (Path B): the base owns checkbox size / border / inner
+padding AND the row's vertical padding (4.5mm top + 4.5mm bottom around
+a 15mm checkbox = 24mm row). This variant ONLY overrides decorative
+properties — it MUST NOT touch ``width``/``height``/``border-width``/
+``padding-top``/``padding-bottom`` on the row or the checkbox.
 -#}
 {% extends "_base.css.j2" %}
 
@@ -90,38 +92,28 @@ body {
 
 /* ---- Items ---- */
 
-/* Slightly heavier top rule than default (1pt vs 0.5pt). */
 .items {
   overflow: hidden;
-  border-top: 1pt solid #d4dae0;
-  padding-top: 4mm;
 }
 
-/* Zebra striping replaces the per-row divider. The padding-left/right
- * + negative margin trick extends the alternating background to the
- * page edge inside the items column. Vertical padding stays 2.5mm
- * (inherited via the base rule, with the shorthand re-spec'd here so
- * the cascade lands the row at the same height — see _base.css.j2
- * GEOMETRY LOCK comment).
+/* Zebra striping replaces the base 1pt row divider — corporate's
+ * visual row separator is the alternating band, not a hairline.
  *
- * NOTE: .item rule is overridden as a shorthand. The base rule defined
- * ``padding: 2.5mm 0`` — we replace with ``2.5mm 4mm`` + a counter
- * margin so the row aligns with the items column edges. Both top + bottom
- * stay at 2.5mm so vertical row height is unchanged. */
+ * Decorative-only override: padding-LEFT and padding-RIGHT are 4mm so
+ * the zebra band has horizontal breathing room; the negative margin
+ * extends the band to the items column edges. Vertical padding is
+ * inherited from ``_base.css.j2`` (4.5mm top + 4.5mm bottom around the
+ * 15mm checkbox = 24mm row). MUST NOT respec a ``padding`` shorthand
+ * here — that would clobber the base vertical values. */
 .item {
-  padding: 2.5mm 4mm;
+  padding-left: 4mm;
+  padding-right: 4mm;
   margin: 0 -4mm;
   border-bottom: none;
 }
 
 .item:nth-child(even) {
   background: #fafafa;
-}
-
-/* Heavier checkbox, square corners — businesslike. */
-.placeholder.checkbox {
-  border: 1pt solid #1e3a5f;
-  border-radius: 0;
 }
 
 /* ---- Footer ---- */

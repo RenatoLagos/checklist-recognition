@@ -1,7 +1,7 @@
 {#-
 Elegant variant — refined, serif-led typography.
 
-Decorative deltas vs default:
+Decorative deltas vs default (Path B redesign):
 - Liberation Serif body (DejaVu Serif fallback)
 - Title is italic regular-weight — italic carries the emphasis
 - Bordeaux #7a3c3c accent (muted, refined)
@@ -10,10 +10,11 @@ Decorative deltas vs default:
 - Day-of-total in italic serif, centered meta block
 - Dates centered, italic serif single line + italic ISO under it
 - Section break: ornament glyph "· · ·" via ::before pseudo on .items
-  (replaces the hairline rule)
-- Item dividers are dotted 0.3pt — refined, not solid
+  (the breathing room from the base owns the visual heading; the
+  ornament is added decoration, not geometry).
+- Item dividers swap the base 1pt solid for a 1pt dotted line at the
+  same colour — purely a STYLE override, not a geometry one.
 - Footer is italic serif on a dotted hairline
-- Checkbox is square (no rounding) at 0.5pt — refined geometry
 
 The dotted leader between the item label and the checkbox was considered
 but skipped for v1: WeasyPrint grid cells don't expand pseudos like flex
@@ -21,9 +22,11 @@ containers, and a flex-inside-grid hack was deemed not worth the
 complexity. The dotted item-bottom rule + serif typography already
 signals refinement.
 
-GEOMETRY LOCK: same row padding-top/padding-bottom of 2.5mm as base.
-The ::before ornament on .items is non-dimensional (a single glyph in
-the heading band that LAYOUT already reserves at 2mm).
+GEOMETRY LOCK (Path B): the base owns checkbox size / border-width /
+inner padding AND the row's vertical padding. This variant MUST NOT
+touch ``width``/``height``/``border-width``/``padding-top``/
+``padding-bottom`` on the row or the checkbox — only ``border-style``
+and decorative properties.
 -#}
 {% extends "_base.css.j2" %}
 
@@ -96,13 +99,12 @@ body {
 
 /* ---- Items ---- */
 
-/* Replace hairline with an ornament glyph. The negative margin pulls
- * the glyph up slightly so the visual heading lands inside the 2mm
- * band LAYOUT already reserves above the items list. */
+/* Decorative ornament inside the items heading band. Path B: the base
+ * already lands 8mm of breathing room (padding-top: 8mm) above the
+ * items list — the ornament fits inside that band without changing
+ * geometry. */
 .items {
   overflow: hidden;
-  border-top: none;
-  padding-top: 4mm;
   position: relative;
 }
 
@@ -113,17 +115,17 @@ body {
   color: #aaa;
   font-size: 14pt;
   letter-spacing: 0.5em;
-  margin: -4mm 0 6mm;
+  /* No negative margin — the base padding-top owns the gap; the
+   * ornament sits inside the heading band naturally. */
+  margin: 0 0 4mm;
 }
 
+/* Restyle the divider only — STYLE override (solid → dotted), not
+ * geometry. Border WIDTH and POSITION (1pt, bottom of row) come from
+ * the base. Tone down the colour for a refined feel. */
 .item {
-  border-bottom: 0.3pt dotted #ccc;
-}
-
-/* Refined checkbox — half-point border, square corners. */
-.placeholder.checkbox {
-  border: 0.5pt solid #1a1a1a;
-  border-radius: 0;
+  border-bottom-style: dotted;
+  border-bottom-color: #ccc;
 }
 
 /* ---- Footer ---- */

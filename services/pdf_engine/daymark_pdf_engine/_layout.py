@@ -68,28 +68,32 @@ class PageLayout:
     # (~10pt) stack — total ~23mm.
     meta_height_mm: float = 23.0  # 6 + 11 + 6
 
-    # Items heading: post-Phase-2, the ``<h2>`` is replaced by a thin
-    # rule (``border-top``) above ``.items`` plus a small ``padding-top``.
-    # Only ~2mm of vertical space contributes to the items_top offset
-    # (the hairline + 4mm padding-top that adds visual breathing room
-    # already lives inside the row band). 2mm captures the
-    # rule + slight gap — see Phase-2 polish notes.
-    items_heading_height_mm: float = 2.0
+    # Items heading: visual gap between bottom of the meta block and the
+    # first item row. Path B redesign bumps this to 8mm (was 2mm) so the
+    # spec-locked "≥8mm gap from header (Day N + date) to first row"
+    # holds with no decorative help — the base CSS lands an 8mm
+    # ``padding-top`` on ``.items`` that pairs with this constant so
+    # ROI y-offsets stay in sync.
+    items_heading_height_mm: float = 8.0
 
-    # Per-item row: ``.item li`` carries 2.5mm top + 2.5mm bottom
-    # padding around a flex row whose height tracks the tallest child.
-    # Phase 3 (label-bigger fix): label runs at 12pt with line-height
-    # 1.2 ≈ 5.08mm; checkbox is 5mm; padding contributes 5mm. The
-    # taller side wins → row ≈ 10mm. Setting this to 10.0 (vs Phase-2's
-    # 9.0) re-aligns ROI bbox y values with the physical page so scan
-    # classification crops the correct row band — without this the
-    # bbox at row N drifts ~1mm × N below the actual checkbox.
-    item_row_height_mm: float = 10.0
+    # Per-item row: ``.item li`` carries vertical padding around a grid
+    # row whose height tracks the tallest child. Path B (scan-friendly
+    # redesign): row height bumped to 24mm so the 15mm checkbox sits
+    # in a generous band with breathing room above + below — easier to
+    # mark by hand AND easier for any scanner (VLM or classical) to
+    # crop reliably. The CSS in ``_base.css.j2`` lands top + bottom
+    # padding such that the row visual height matches this value;
+    # ``compute_roi_map`` consumes the constant directly for bbox
+    # vertical placement.
+    item_row_height_mm: float = 24.0
 
-    # Checkbox geometry — ``.placeholder.checkbox``: 5mm square (Phase 2
-    # bump from 4.5mm so it's easier to mark by hand). Sits at the
-    # rightmost end of the ``.item`` flex row, gap 4mm from the label.
-    checkbox_size_mm: float = 5.0
+    # Checkbox geometry — ``.placeholder.checkbox``: Path B bumps to
+    # 15mm square (was 5mm) so the box is genuinely easy to mark with a
+    # pencil X. The 2pt black border + 2mm inner padding live in
+    # ``_base.css.j2`` (decorative variants must NOT override geometry).
+    # Sits flush against the right edge of the row at the same
+    # vertical centre as the label.
+    checkbox_size_mm: float = 15.0
 
 
 # Module-level singleton consumed by both ``roi.py`` and the CSS Jinja

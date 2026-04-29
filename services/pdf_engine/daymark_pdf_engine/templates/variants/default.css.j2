@@ -76,27 +76,21 @@ body {
 
 /* ---- Items ---- */
 
-/* Phase 2: a hairline rule + 4mm padding-top acts as the visual heading. */
+/* Path B: the visual heading is now pure breathing room (8mm padding-top
+ * lives in the base via ``items_heading_height_mm``). No hairline above
+ * the items — the larger row band is the heading. */
 .items {
   overflow: hidden; /* defensive guard — v1 does not paginate */
-  border-top: 0.5pt solid #ddd;
-  padding-top: 4mm;
-}
-
-.item {
-  border-bottom: 0.5pt solid #e5e5e5;
 }
 
 .item-label {
   letter-spacing: 0;
 }
 
-/* Phase 2: thinner border (0.75pt matches body color), subtle border-radius
- * for friendlier feel. WeasyPrint supports border-radius on print boxes. */
-.placeholder.checkbox {
-  border: 0.75pt solid #1a1a1a;
-  border-radius: 0.5mm;
-}
+/* Path B: checkbox geometry (size + border + inner padding) lives in
+ * ``_base.css.j2``. The default variant adds NO decorative override —
+ * the spec-locked solid black 2pt border is already the right look for
+ * the default style. */
 
 /* ---- Footer ---- */
 

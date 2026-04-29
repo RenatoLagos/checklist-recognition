@@ -78,33 +78,50 @@ body {
 
 /* ---- Items ---- */
 
+/* Path B (scan-friendly redesign): the items block sits 8mm below the
+ * meta block (matches LAYOUT.items_heading_height_mm). No top border
+ * here — the visual heading is the breathing room itself, not a rule. */
+.items {
+  padding-top: {{ layout.items_heading_height_mm }}mm;
+}
+
 .items ul {
   list-style: none;
   padding: 0;
   margin: 0;
 }
 
-/* Phase 3 fix: CSS Grid replaces flex for the row layout. WeasyPrint's
- * flexbox implementation doesn't reliably stretch ``.item`` to 100% of
- * the parent block, so ``flex: 1`` on the label and ``margin-left: auto``
- * on the checkbox both fail to push the checkbox to the right edge —
- * the row collapses to shrink-to-fit and the checkbox sits next to the
- * label text. CSS Grid containers DO take 100% width of their parent
- * block by default, and ``grid-template-columns: 1fr auto`` makes the
- * label column fill all remaining space while the checkbox column
- * sits flush at the right edge. WeasyPrint 63+ supports grid.
+/* Path B: CSS Grid keeps the label-fill / checkbox-flush-right contract
+ * (WeasyPrint's flexbox doesn't stretch the row to 100% reliably; grid
+ * does). 1fr / auto columns + a generous 5mm minimum column-gap meet
+ * the spec's "5mm minimum gap to the checkbox".
  *
- * GEOMETRY LOCK: ``padding: 2.5mm 0`` is the row geometry contract.
- * Variants may override the LEFT/RIGHT padding (e.g. corporate's
- * ``padding-left/right`` for zebra striping) but MUST keep
- * ``padding-top: 2.5mm`` and ``padding-bottom: 2.5mm`` so vertical row
- * height stays at 10mm and ROI bboxes from roi.py stay aligned. */
+ * GEOMETRY LOCK (Path B):
+ *   - row height = LAYOUT.item_row_height_mm (24mm)
+ *   - vertical padding lands top+bottom of (24 - 15)/2 = 4.5mm so the
+ *     15mm checkbox sits dead centre and the row totals exactly 24mm.
+ *   - left/right padding stays 0 here; variants MAY override
+ *     padding-left/padding-right for decorative effects (e.g.
+ *     corporate's zebra band) but MUST NOT touch padding-top /
+ *     padding-bottom or the row height — roi.py vertically centres the
+ *     bbox using LAYOUT.item_row_height_mm.
+ *   - the faint 1pt divider between rows lives BELOW the row (border-
+ *     bottom on each .item) so the gap reads as a row separator, not
+ *     an underline under the label text. The colour is intentionally
+ *     very light (#e5e5e5) so the eye reads the row, not the line. */
 .item {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
-  column-gap: 4mm;
-  padding: 2.5mm 0;
+  column-gap: 5mm;
+  padding: 4.5mm 0;
+  border-bottom: 1pt solid #e5e5e5;
+}
+
+/* Last row drops its divider — a divider AFTER the final row would
+ * read as a stray rule rather than a separator. */
+.item:last-child {
+  border-bottom: none;
 }
 
 .item-label {
@@ -116,18 +133,27 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* Checkbox placeholder — sits flush at the right edge of the row, at
- * the start of the auto-sized grid column.
+/* Path B checkbox — 15mm square, 2pt solid black border. The empty
+ * 15mm box is already huge enough that a hand-drawn X has natural
+ * breathing room inside; the spec's "2mm inner padding" intent is
+ * met simply by NOT filling the border-to-content gap with anything
+ * (the box is empty until a person marks it).
  *
- * GEOMETRY LOCK: ``width`` / ``height`` come from LAYOUT (5mm post-Phase
- * 2). Variants override ``border`` style + ``border-radius`` for visual
- * polish but MUST NOT touch the box dimensions — roi.py emits a 5mm
- * crop and a different size here would mis-center every detection. */
+ * Block display + zero margin keeps the box sitting on its own line
+ * inside the grid cell, dodging WeasyPrint's quirky inline-block-
+ * baseline rendering on empty elements (which otherwise paints a
+ * spurious second outline offset by the line-height).
+ *
+ * GEOMETRY LOCK: ``width`` / ``height`` / ``border`` are all specified
+ * HERE in the base. Decorative variants MUST NOT re-declare any of
+ * these — geometry lives only in the base now. */
 .placeholder.checkbox {
-  display: inline-block;
+  display: block;
   width: {{ layout.checkbox_size_mm }}mm;
   height: {{ layout.checkbox_size_mm }}mm;
   box-sizing: border-box;
+  border: 2pt solid #000;
+  margin: 0;
 }
 
 /* ---- Decorative block — variants override this ---- */

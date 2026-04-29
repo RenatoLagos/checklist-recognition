@@ -937,18 +937,28 @@ async def download_page_pdf(
     ):
         raise NotFoundError("PDF not found")
 
-    if not expected.exists():
-        # The row says we rendered but the file is gone from disk — a
-        # user manually deleted it, a volume was reset (the WSL2 docker
-        # bind-mount-stale gotcha), or the on-disk dir was cleaned by
-        # ops. Self-heal: re-render from the page's persisted data and
-        # write the bytes back at the expected path, then fall through
-        # to the FileResponse below. Log so operators can still
-        # investigate the underlying cause (spec path-traversal-safety-b
-        # "Log but do not leak absolute paths" — the path goes to logs
-        # only, never the response).
+    # Trigger a re-render in TWO situations:
+    # 1. The file is gone from disk (manual delete, volume reset, WSL2
+    #    docker-bind-mount-stale gotcha).
+    # 2. The file IS on disk but was rendered BEFORE the latest layout
+    #    change (``_LAYOUT_CHANGED_AT``), which means the user would
+    #    download a stale PDF with the old geometry. Re-rendering once
+    #    lazily is preferable to forcing them to click "Render" again.
+    is_stale = (
+        page.rendered_at is not None
+        and page.rendered_at < _LAYOUT_CHANGED_AT
+    )
+    if (not expected.exists()) or is_stale:
+        # Self-heal: re-render from the page's persisted data and write
+        # the bytes back at the expected path, then fall through to the
+        # FileResponse below. Log so operators can still investigate the
+        # underlying cause (spec path-traversal-safety-b "Log but do
+        # not leak absolute paths" — the path goes to logs only, never
+        # the response).
+        reason = "stale layout" if is_stale else "missing on disk"
         logger.warning(
-            "PDF file missing on disk for page_id=%s path=%s — auto-rerendering",
+            "PDF %s for page_id=%s path=%s — auto-rerendering",
+            reason,
             page.id,
             expected,
         )
@@ -1013,6 +1023,16 @@ async def download_page_pdf(
 # off the ends so a leading/trailing space in the challenge name doesn't
 # leak into the filename.
 _FILENAME_FALLBACK = "challenge"
+
+
+# Wall-clock cutoff for the scan-friendly layout redesign (Path B,
+# commit d5248b3 on 2026-04-29 17:36 UTC). Any persisted PDF rendered
+# BEFORE this timestamp shows the old (small) checkboxes; the download
+# endpoint forces a re-render so the user gets the new geometry the
+# next time they download — without forcing them to click "Render"
+# again manually. Bumping this constant on a future layout change
+# triggers the same one-time self-heal for every stored page.
+_LAYOUT_CHANGED_AT = datetime(2026, 4, 29, 17, 36, 0, tzinfo=timezone.utc)
 
 
 def _render_page_pdf_sync(

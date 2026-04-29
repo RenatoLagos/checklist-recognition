@@ -23,6 +23,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
 
+import { ScanFab } from '@/components/layout/ScanFab';
+
 type NavLink = { href: string; label: string; match: string };
 
 const NAV_LINKS: NavLink[] = [
@@ -74,6 +76,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
       <main className="mx-auto max-w-5xl px-4 py-8">{children}</main>
+      {/*
+        Global FAB — fixed bottom-right, links to the page-agnostic Quick
+        Scan route. Hides itself on /scan to avoid stacking on top of the
+        capture UI. See ScanFab.tsx for the rationale.
+      */}
+      <ScanFab />
     </div>
   );
 }

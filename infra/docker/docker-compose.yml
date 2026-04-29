@@ -65,6 +65,12 @@ services:
       # No default on purpose — we want the container to fail loudly if it's
       # missing so silent multi-user drift can't happen.
       DAYMARK_USER_EMAIL: ${DAYMARK_USER_EMAIL:?DAYMARK_USER_EMAIL must be set in .env}
+      # M7 / Path C — Anthropic API key for the Claude vision classifier
+      # (services/scan_engine/daymark_scan_engine/vlm.py). Optional at
+      # boot: the API only fails if a scan actually triggers the VLM
+      # path without a key set. Tests hermetically mock the SDK so the
+      # value can be absent in CI without breaking the test suite.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       PYTHONUNBUFFERED: "1"
     depends_on:
       db:

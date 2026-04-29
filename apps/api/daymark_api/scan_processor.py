@@ -1,4 +1,4 @@
-"""BackgroundTask orchestrator for the scan pipeline (M7 Phase 3).
+"""BackgroundTask orchestrator for the scan pipeline (M7 Phase 3 + Path C).
 
 The router's ``POST /api/v1/scans`` handler returns 202 immediately
 after persisting the upload to disk + inserting a ``pending`` row in
@@ -6,6 +6,35 @@ after persisting the upload to disk + inserting a ``pending`` row in
 :class:`fastapi.BackgroundTasks`, which calls :func:`process_scan_task`
 AFTER the response has already shipped to the client. The frontend
 polls ``GET /api/v1/scans/{id}`` to discover when the task finishes.
+
+Path C update — VLM classifier
+------------------------------
+
+The classical OpenCV/Otsu classifier (see
+:mod:`daymark_scan_engine.checkbox`) was replaced by Anthropic Claude
+Haiku 4.5 vision because real photos misclassified roughly half the
+time under field lighting. The pipeline now:
+
+* Decodes the QR via :func:`daymark_scan_engine.process_scan` (first
+  pass, no roi_map / no classification — just QR + alignment for
+  validation that the page is one of ours).
+* Resolves the decoded ``pid`` to a :class:`PageInstance`.
+* Sends the original photo bytes plus an ordered list of the page's
+  template items to :func:`daymark_scan_engine.classify_via_vlm`.
+* Persists the returned ``raw_cv`` (carrying ``source: 'vlm'`` per
+  item) and flips the row to ``completed``.
+
+The VLM emits a binary ``filled`` / ``empty`` decision per item — the
+classical ``"ambiguous"`` value is no longer produced. ``needs_review``
+is therefore reachable only when the VLM happens to mark every item
+the same way as ambiguous (which it doesn't). We keep the
+``needs_review`` branch in place for future flag flips (e.g. confidence
+thresholding) but in practice the path returns ``completed``.
+
+If the VLM call fails (network, missing key, rate limit), we mark the
+scan ``failed`` with ``error='vlm_unavailable'``. Per spec there is NO
+fallback to the classical classifier — the whole point of Path C is
+that the classical path is unreliable.
 
 Why not Celery / RQ?
 --------------------
@@ -50,13 +79,19 @@ GET endpoint surfaces verbatim under ``ScanReadResponse.error``):
 * ``qr_not_detected`` — pyzbar found 0 codes.
 * ``qr_unknown_page`` — decoded pid resolves to no page OR to a page
   owned by a different user.
-* ``cv_no_signal`` — catastrophic CV failure (alignment crashed,
-  unexpected exception, image format unreadable).
+* ``cv_no_signal`` — catastrophic alignment failure or unexpected
+  exception in the upstream QR/align pipeline.
+* ``vlm_unavailable`` (Path C) — the Anthropic SDK call raised. Network
+  blip, missing API key, rate-limit denial, or a 5xx from the
+  Anthropic side all funnel here. The FE renders this with a "try
+  again" prompt; no retry happens server-side.
 
 A scan whose CV completed but every classification came back
 ``ambiguous`` is NOT a failure — it's flagged ``processing_status=
 'needs_review'`` so the user can manually correct the values via the
-PATCH /confirm endpoint. The raw_cv is still populated.
+PATCH /confirm endpoint. The raw_cv is still populated. (Path C
+typically returns binary values; ``needs_review`` is now mostly
+historical.)
 """
 
 from __future__ import annotations
@@ -67,7 +102,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
-from daymark_scan_engine import ScanResult, process_scan
+from daymark_scan_engine import (
+    ClassifierResult,
+    ItemForClassification,
+    ScanResult,
+    classify_via_vlm,
+    process_scan,
+)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -100,24 +141,27 @@ async def process_scan_task(
     against the (uncommon) case where ``add_task`` is called twice for
     the same scan_id — better than corrupting the DB row.
 
-    Steps (mirroring spec ``background-task-processing-a``):
+    Steps (mirroring spec ``background-task-processing-a``, updated
+    for Path C):
 
     1. Open a fresh :class:`AsyncSession` (or use the injected one).
     2. Load the scan row; bail if status != 'pending'.
     3. Set status = 'processing', commit.
     4. Read image bytes from disk.
-    5. Call ``scan_engine.process_scan`` (first pass — no roi_map yet,
-       since we don't know the page).
+    5. Call ``scan_engine.process_scan`` (first pass — no roi_map,
+       no classification; this only decodes the QR + sanity-checks
+       alignment).
     6. On QR failure: persist failed status + error, return.
     7. Resolve decoded pid → :class:`PageInstance` joined to
        :class:`Challenge` for cross-user check.
     8. On cross-user / unknown pid: persist failed status + error,
        return.
     9. Pin ``scan.page_instance_id``.
-    10. Load roi_map from ``template_items.roi_config`` for the page's
-        template. Filter to checkbox items (boolean-only per ADR-039).
-    11. Re-run ``process_scan`` with ``expected_pid`` and ``roi_map``
-        to perform classification.
+    10. Load the page's active template_items (label + id). No
+        roi_map — the VLM looks at the whole page, not crops.
+    11. Call ``scan_engine.classify_via_vlm`` with the original photo
+        bytes and the ordered item list. On VLM failure persist
+        ``error='vlm_unavailable'`` and return.
     12. Persist ``raw_cv``, ``processed_at``, and the terminal status
         (``completed`` / ``needs_review``).
 
@@ -265,48 +309,64 @@ async def _run_pipeline(session: AsyncSession, scan_id: UUID) -> None:
     # crash doesn't leave a half-resolved row.
     scan.page_instance_id = page.id
 
-    # Step 10: build the roi_map from the page's template_items.
-    # Post-M7 polish (ADR-039 promoted): every active item is a
-    # checkbox by definition, so the previous ``type == "checkbox"``
-    # filter is gone with the column.
-    items_stmt = select(TemplateItem).where(
-        TemplateItem.template_id == page.template_id,
-        TemplateItem.is_active.is_(True),
+    # Step 10: load the page's active template_items in rendering order.
+    # Path C dropped the roi_map machinery — the VLM looks at the whole
+    # page, not per-checkbox crops, so all we need is (id, label) for
+    # each item. We sort by ``position_index`` so the VLM sees items in
+    # the same vertical order they appear on the printed page (more
+    # robust grounding when two labels are similar).
+    items_stmt = (
+        select(TemplateItem)
+        .where(
+            TemplateItem.template_id == page.template_id,
+            TemplateItem.is_active.is_(True),
+        )
+        .order_by(TemplateItem.position_index)
     )
     items = (await session.execute(items_stmt)).scalars().all()
-    roi_map: dict[str, dict[str, float]] = {}
-    for item in items:
-        bbox = item.roi_config or {}
-        # Skip items whose roi_config is empty / malformed — Phase 1
-        # writes the bbox at render time, but pre-render rows or
-        # corrupted blobs would otherwise crash the classifier.
-        if not all(key in bbox for key in ("x", "y", "w", "h")):
-            continue
-        roi_map[str(item.id)] = {k: float(bbox[k]) for k in ("x", "y", "w", "h")}
 
-    # Step 11: re-run with roi_map for actual classification.
-    second_pass: ScanResult = process_scan(
-        image_bytes,
-        expected_pid=str(page.id),
-        roi_map=roi_map,
-    )
+    vlm_items = [
+        ItemForClassification(id=str(item.id), label=item.label)
+        for item in items
+    ]
 
-    # If the second pass surfaced a QR / alignment failure (would be
-    # surprising — same image, same scan_engine), reuse the same error
-    # vocabulary.
-    if "qr_not_detected" in second_pass.errors or "unsupported_schema" in second_pass.errors:
-        await _mark_failed(session, scan_id, "qr_not_detected")
+    # Step 11: VLM classification. Failures here (network, missing
+    # API key, rate limit, server error) all collapse to the
+    # ``vlm_unavailable`` error code so the FE polling loop has a
+    # stable string to localize.
+    try:
+        vlm_result: ClassifierResult = classify_via_vlm(
+            image_bytes,
+            vlm_items,
+        )
+    except Exception:  # noqa: BLE001 — VLM call is the entire CV step
+        logger.exception(
+            "classify_via_vlm failed for scan_id=%s page_id=%s "
+            "(items=%d)",
+            scan_id,
+            page.id,
+            len(vlm_items),
+        )
+        await _mark_failed(session, scan_id, "vlm_unavailable")
         return
-    if "alignment_failed" in second_pass.errors:
-        await _mark_failed(session, scan_id, "cv_no_signal")
-        return
 
-    # Step 12: persist raw_cv + final status. needs_review when EVERY
-    # classification came back ambiguous; otherwise completed. roi_bounds
-    # errors on individual items are tolerated (they appear in the
-    # errors list as `roi_bounds:<item_id>`) — the result is still
-    # actionable for the items that DID classify.
-    raw_cv = second_pass.raw_cv
+    raw_cv = vlm_result.raw_cv
+
+    # Sanity-check log when the model produced nothing useful — almost
+    # always means a bad photo (occluded page, extreme blur). The scan
+    # still completes so the user can see the empty review screen
+    # rather than an opaque failure.
+    if vlm_items and not raw_cv:
+        logger.warning(
+            "VLM returned no items for scan_id=%s page_id=%s — bad photo?",
+            scan_id,
+            page.id,
+        )
+
+    # Step 12: persist raw_cv + final status. The VLM emits binary
+    # ``filled`` / ``empty`` so the legacy ``ambiguous`` branch never
+    # fires under Path C; we keep the check for forward-compatibility
+    # if we ever route through a confidence floor.
     if raw_cv and all(v.get("value") == "ambiguous" for v in raw_cv.values()):
         terminal_status = "needs_review"
     else:

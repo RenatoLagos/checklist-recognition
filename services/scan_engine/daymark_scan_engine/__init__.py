@@ -38,6 +38,12 @@ from .qr import (
     UnsupportedSchemaError,
     decode_qr,
 )
+from .vlm import (
+    DEFAULT_MODEL as VLM_DEFAULT_MODEL,
+    ClassifierResult,
+    ItemForClassification,
+    classify_via_vlm,
+)
 
 
 __version__ = "0.1.0"
@@ -48,10 +54,15 @@ __all__ = [
     "decode_qr",
     "align_image",
     "classify_checkbox",
+    "classify_via_vlm",
     "process_scan",
     # DTOs / type aliases.
     "ScanResult",
     "ClassifiedValue",
+    "ItemForClassification",
+    "ClassifierResult",
+    # VLM constants.
+    "VLM_DEFAULT_MODEL",
     # Exception hierarchy.
     "ScanEngineError",
     "QRNotFoundError",

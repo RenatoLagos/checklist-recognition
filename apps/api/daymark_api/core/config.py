@@ -25,7 +25,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Annotated, Any
 
-from pydantic import EmailStr, field_validator
+from pydantic import EmailStr, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _ASYNC_DRIVER_PREFIX = "postgresql+asyncpg://"
@@ -49,6 +49,13 @@ class Settings(BaseSettings):
     # layer. Without this, pydantic-settings tries json.loads first and
     # raises SettingsError on any non-JSON input.
     api_cors_origins: Annotated[list[str], NoDecode]
+    # Anthropic Claude API key for the scan engine VLM classifier
+    # (``services/scan_engine/daymark_scan_engine/vlm.py``). Optional so
+    # local dev / CI can boot without a key as long as no scan is
+    # actually triggered — the VLM call site raises a clear error when
+    # the key is missing at request time. SecretStr keeps the value out
+    # of repr / log dumps. Read from env ``ANTHROPIC_API_KEY``.
+    anthropic_api_key: SecretStr | None = None
 
     @field_validator("database_url")
     @classmethod

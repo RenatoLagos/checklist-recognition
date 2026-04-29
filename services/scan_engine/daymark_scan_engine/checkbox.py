@@ -1,5 +1,18 @@
 """Per-checkbox ternary classification for the Daymark scan pipeline (M7).
 
+.. deprecated:: M7-Path-C
+    The classical OpenCV/Otsu classifier proved fragile under real-world
+    photo conditions (uneven lighting, ink bleed, X marks vs scribbles)
+    and has been superseded by :func:`daymark_scan_engine.vlm.classify_via_vlm`,
+    which sends the whole page image to Anthropic Claude Haiku 4.5
+    vision and gets calibrated per-item booleans back. This module is
+    kept as dead code for two reasons: (1) we may want to fall back to
+    it for cost-sensitive bulk paths in the future, and (2) the unit
+    tests under ``services/scan_engine/tests/test_checkbox.py`` exercise
+    pure-Python ROI math that's worth keeping green as a regression
+    fence. The ``scan_processor.py`` BG task no longer calls
+    :func:`classify_checkbox` — the VLM path is the only live route.
+
 Given an aligned page image (output of :func:`daymark_scan_engine.align.align_image`)
 and a single ROI bbox in page-relative ``[0, 1]`` fractions (output of
 :func:`daymark_pdf_engine.roi.compute_roi_map`), this module crops the

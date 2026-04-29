@@ -47,6 +47,15 @@ dependencies = [
     # deps, no apt install. Script-only runtime dep; the production API
     # never imports it.
     "pypdfium2>=4.30.0,<5.0.0",
+    # M7-Path-C: Anthropic Claude SDK. The scan engine uses the dated
+    # Haiku 4.5 vision model (``claude-haiku-4-5-20251001``) to classify
+    # checkboxes on photographed pages, replacing the classical OpenCV
+    # threshold pipeline that proved fragile under shadows / lighting
+    # variance. The SDK boundary lives in
+    # ``services/scan_engine/daymark_scan_engine/vlm.py`` so cv2 / pyzbar
+    # stay confined to the scan engine package per ADR-038. API key is
+    # read from ``ANTHROPIC_API_KEY`` via ``core/config.py``.
+    "anthropic>=0.40.0,<1.0.0",
 ]
 
 [project.optional-dependencies]

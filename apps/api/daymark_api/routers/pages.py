@@ -1025,14 +1025,22 @@ async def download_page_pdf(
 _FILENAME_FALLBACK = "challenge"
 
 
-# Wall-clock cutoff for the scan-friendly layout redesign (Path B,
-# commit d5248b3 on 2026-04-29 17:36 UTC). Any persisted PDF rendered
-# BEFORE this timestamp shows the old (small) checkboxes; the download
-# endpoint forces a re-render so the user gets the new geometry the
-# next time they download — without forcing them to click "Render"
-# again manually. Bumping this constant on a future layout change
-# triggers the same one-time self-heal for every stored page.
-_LAYOUT_CHANGED_AT = datetime(2026, 4, 29, 17, 36, 0, tzinfo=timezone.utc)
+# Wall-clock cutoff for the latest renderer change. Any persisted PDF
+# rendered BEFORE this timestamp is treated as stale; the download
+# endpoint forces a one-time re-render so the user gets the latest
+# output the next time they download — without forcing them to click
+# "Render" again. Bumping this constant on any future renderer change
+# (layout, ordering, content) triggers the same lazy migration for
+# every stored page.
+#
+# Bumps so far:
+#   2026-04-29 17:36 UTC — Path B scan-friendly redesign (commit d5248b3:
+#     bigger checkboxes + cleaner rows).
+#   2026-05-05 18:17 UTC — Template.items ordering fix: relationship now
+#     carries order_by="TemplateItem.position_index" so the rendered
+#     PDF matches the page-detail UI order (PDFs rendered before this
+#     could appear shuffled).
+_LAYOUT_CHANGED_AT = datetime(2026, 5, 5, 18, 17, 0, tzinfo=timezone.utc)
 
 
 def _render_page_pdf_sync(

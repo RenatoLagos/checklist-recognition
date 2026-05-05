@@ -125,10 +125,20 @@ class Template(Base, UUIDPrimaryKey, TimestampMixin):
     # With `delete-orphan` a template_item removed from this list is deleted
     # on flush — the FK alone can't enforce that because the child row still
     # has a valid parent ID until the session commits.
+    # ``order_by`` is the single source of truth for the order items
+    # appear in EVERY caller — the rendered PDF, the VLM-classifier item
+    # list, the page-detail UI, the variant picker preview. Without it
+    # SQLAlchemy returns whatever order the DB happens to hand back
+    # (insertion-ish, not guaranteed) and items appear shuffled on
+    # download even though ``position_index`` is set correctly. See
+    # ``TemplateItem.position_index`` (NOT NULL Integer) for the
+    # underlying column; reorder writes always happen through the
+    # /reorder endpoint which keeps the column dense from 0..n-1.
     items: Mapped[list["TemplateItem"]] = relationship(
         "TemplateItem",
         back_populates="template",
         cascade="all, delete-orphan",
+        order_by="TemplateItem.position_index",
     )
     page_instances: Mapped[list["PageInstance"]] = relationship(
         "PageInstance",

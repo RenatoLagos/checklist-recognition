@@ -104,4 +104,4 @@ A personal prototype, built April to May 2026. It is not hardened for deployment
 - **Photos leave the machine.** Each scanned page is sent to the Anthropic API.
 - **The UI mixes English and Spanish.**
 
-Built by Renato Lagos: [portfolio](https://porfolio-renatolagos-projects.vercel.app) and [LinkedIn](https://www.linkedin.com/in/renato-lagos/).
+Built by Renato Lagos: [portfolio](https://renatolagos.vercel.app) and [LinkedIn](https://www.linkedin.com/in/renato-lagos/).

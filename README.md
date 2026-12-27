@@ -49,7 +49,7 @@ You need Docker with Compose, Make, and an Anthropic API key to process scans.
 
 ```bash
 cp .env.example .env
-# In .env: set DAYMARK_USER_EMAIL and add ANTHROPIC_API_KEY=<your key>
+# In .env: set DAYMARK_USER_EMAIL and ANTHROPIC_API_KEY
 make up-build     # build and start db, api and web
 make db-migrate   # apply migrations, then restart the api
 ```

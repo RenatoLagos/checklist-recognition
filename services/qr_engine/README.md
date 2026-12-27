@@ -1,3 +1,3 @@
 # daymark-qr_engine
 
-Encodes and decodes fiducial QR payloads that identify sheets, rows, and columns on printed pages.
+Placeholder package with only a version string; nothing imports it. QR encoding lives in `services/pdf_engine` and decoding in `services/scan_engine`.

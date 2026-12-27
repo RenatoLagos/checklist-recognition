@@ -1,48 +1,43 @@
-# `@daymark/web`
+# @daymark/web
 
-Next.js 15 (App Router) + React 19 + Tailwind 4 frontend for Daymark.
-
-## Stack
-
-- **Next.js 15** — App Router, `output: 'standalone'` for Docker deploys
-- **React 19** — Server Components by default
-- **TypeScript 5** — strict mode
-- **Tailwind 4** — CSS-first via `@tailwindcss/postcss`
-
-## Scripts
-
-Run from the monorepo root with pnpm filters:
-
-```bash
-pnpm --filter @daymark/web dev     # next dev on http://localhost:3000
-pnpm --filter @daymark/web build   # next build (standalone output)
-pnpm --filter @daymark/web start   # next start
-pnpm --filter @daymark/web lint    # next lint
-```
-
-Or from this directory: `pnpm dev`, `pnpm build`, `pnpm start`, `pnpm lint`.
+Next.js 15 and React 19 frontend for the [Checklist Recognition System](../../README.md): edit templates, manage challenges, print pages, upload photos and review the results.
 
 ## Layout
 
-```
-apps/web/
-├── app/
-│   ├── api/
-│   │   └── health/route.ts    # GET /api/health → { status: 'ok' }
-│   ├── globals.css            # @import "tailwindcss";
-│   ├── layout.tsx             # Root layout (<html lang="es">)
-│   └── page.tsx               # Landing: <h1>Daymark</h1>
-├── next.config.mjs            # output: 'standalone', outputFileTracingRoot → monorepo root
-├── postcss.config.mjs         # @tailwindcss/postcss plugin
-├── tsconfig.json              # Next.js defaults + paths
-└── package.json               # @daymark/web
+- `app`: routes (`/`, `/habits`, `/challenges`, `/scan`).
+- `components`: UI, grouped by feature.
+- `lib/api`: typed API client and TanStack Query hooks. `schema.ts` is generated from the API's OpenAPI document.
+
+The browser only calls `/api/v1/*` on the web origin. Next.js forwards those requests to `API_URL_INTERNAL` (default `http://localhost:8000`).
+
+## Run
+
+The full stack starts as described in the [root README](../../README.md#run-it-locally). To run only the web app on the host against an API on port 8000, stop the `web` container so port 3000 is free, then from the repository root:
+
+```bash
+pnpm install
+pnpm --filter @daymark/web dev
 ```
 
-## Notes
+To regenerate the API types while the API is running:
 
-- `outputFileTracingRoot` points at the monorepo root (two levels up) so pnpm
-  workspace files are traced correctly in standalone builds.
-- The `/api/health` route is `force-dynamic` so container healthchecks reflect
-  the live runtime state.
-- Global `.gitignore` already excludes `.next/` and `build/`; the local
-  `.gitignore` also excludes `out/` and the generated `next-env.d.ts`.
+```bash
+pnpm --filter @daymark/web gen:api
+```
+
+## Test
+
+From the repository root:
+
+```bash
+pnpm --filter @daymark/web lint
+pnpm --filter @daymark/web typecheck
+pnpm --filter @daymark/web test
+```
+
+The Playwright test needs the running stack:
+
+```bash
+pnpm --filter @daymark/web exec playwright install chromium
+pnpm --filter @daymark/web e2e
+```

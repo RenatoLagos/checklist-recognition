@@ -1,3 +1,3 @@
 # @daymark/shared-types
 
-Shared TypeScript types for Daymark — web/api contracts and domain models consumed by both `apps/web` and (via codegen or hand-written mirrors) `apps/api`.
+Placeholder package with an empty export; nothing imports it. The web app's API types are in `apps/web/lib/api/schema.ts`.

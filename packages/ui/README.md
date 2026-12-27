@@ -1,3 +1,3 @@
 # @daymark/ui
 
-Shared React UI component library for Daymark web surfaces (consumed by `apps/web`).
+Placeholder package with an empty export; nothing imports it. UI components live in `apps/web/components`.

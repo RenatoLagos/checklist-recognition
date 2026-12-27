@@ -1,3 +1,3 @@
 # daymark-analytics
 
-Computes streaks, adherence, and habit-trend metrics over tracked entries.
+Placeholder package with only a version string; nothing imports it. Streak and progress calculations live in `apps/api/daymark_api/services/landing.py`.

@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  engines:
+    name: PDF and scan engine tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libpango-1.0-0 libpangoft2-1.0-0 libcairo2 libgdk-pixbuf-2.0-0 \
+            fonts-liberation libzbar0 libgl1 libglib2.0-0
+      - name: Install packages
+        run: pip install -e "services/pdf_engine[dev]" -e "services/scan_engine[dev]"
+      - name: Test PDF engine
+        run: pytest
+        working-directory: services/pdf_engine
+      - name: Test scan engine
+        run: pytest
+        working-directory: services/scan_engine
+
+  web:
+    name: Web lint, typecheck and tests
+    runs-on: ubuntu-24.04
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @daymark/web lint
+      - run: pnpm --filter @daymark/web typecheck
+      - run: pnpm --filter @daymark/web test
